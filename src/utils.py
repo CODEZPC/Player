@@ -15,7 +15,7 @@ if TYPE_CHECKING:   # 仅类型检查：app 依赖 utils，运行时导入会循
 # ===========================================================================
 
 APP_NAME = "Player PRO"
-APP_VERSION = "1.14.25"
+APP_VERSION = "1.15.0"
 
 
 # ===========================================================================
@@ -290,7 +290,7 @@ def _nuitka_exe_dir() -> str | None:
 def resource_path(relative_path: str) -> str:
     """获取资源的绝对路径，兼容开发环境与打包环境（Nuitka / PyInstaller）。
 
-    - 开发环境：本文件（脚本）所在目录的 `_internal`（不依赖当前工作目录）；
+    - 开发环境：从本文件（`src/`）向上找 `_internal`（V1.15.0 源码迁入 src/）；
     - Nuitka 打包（dist/main：exe 旁 `_internal`）：`sys.argv[0]` 目录的 `_internal`；
     - PyInstaller（旧）：`sys._MEIPASS`（--add-data 已把 _internal 内容放入其根）。
     """
@@ -301,10 +301,27 @@ def resource_path(relative_path: str) -> str:
         exe_dir = _nuitka_exe_dir()            # Nuitka：exe 旁 _internal
         if exe_dir is not None:
             base_path = os.path.join(exe_dir, "_internal")
-        else:                                  # 开发环境：脚本目录/_internal
-            base_path = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)), "_internal")
+        else:                                  # 开发环境：向上找 _internal
+            base_path = _internal_dir_from(
+                os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base_path, relative_path)
+
+
+def _internal_dir_from(start_dir: str) -> str:
+    """从 `start_dir` 向上最多 4 层找 `_internal`（V1.15.0）。
+
+    源码在 `src/`、数据目录在项目根时，直接用 `脚本目录/_internal` 会找不到。
+    """
+    cur = os.path.abspath(start_dir)
+    for _ in range(4):
+        candidate = os.path.join(cur, "_internal")
+        if os.path.isdir(candidate):
+            return candidate
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return os.path.join(os.path.abspath(start_dir), "_internal")
 
 
 # ===========================================================================

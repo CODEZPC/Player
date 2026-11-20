@@ -29,14 +29,15 @@ EXCLUDES = [
 ]
 
 a = Analysis(
-    ['main.py'],
-    pathex=[],
+    ['../src/main.py'],
+    pathex=['../src'],
     binaries=[],
     # 仅打包必要资源（图标 + 内置字体），不引入整个 _internal 目录，
     # 以免把开发期的 _internal/config/data.json 一起打进发布包
+    # 注：V1.15.0 起 spec 位于 command/，相对路径以 spec 目录为基准
     datas=[
-        ('_internal/MP.ico', '.'),
-        ('_internal/fonts/JC-600W.ttf', 'fonts'),
+        ('../_internal/MP.ico', '.'),
+        ('../_internal/fonts/JC-600W.ttf', 'fonts'),
     ],
     hiddenimports=[
         'audio_to_text',   # app 内动态 import（组件客户端）
@@ -67,7 +68,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon='_internal/Mp.ico',
+    icon='../_internal/Mp.ico',
 )
 
 coll = COLLECT(

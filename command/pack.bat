@@ -1,57 +1,68 @@
 RMDIR __pycache__ /s /q
-REM ´« nopause ²ÎÊıÊ±²»µÈ´ı°´¼ü£¨¹© VS Code ÈÎÎñ / launch µ÷ÓÃ£©
+REM ä¼  nopause å‚æ•°æ—¶ä¸ç­‰å¾…æŒ‰é”®ï¼ˆä¾› VS Code ä»»åŠ¡ / launch è°ƒç”¨ï¼‰
 if /i "%~1"=="nopause" set NOPAUSE=1
 REM ============================================================
-REM Player PRO Ö÷³ÌĞò´ò°ü£¨V1.14.20£©
-REM   Ê¹ÓÃ main.spec£ºÒÑ excludes µô funasr / torch / modelscope µÈÖØĞÍÒÀÀµ£¬
-REM   Ö÷³ÌĞòÖ»±£Áô²¥·ÅÆ÷±¾Ìå£»×ªĞ´ÄÜÁ¦ÓÉ°´ĞèÏÂÔØµÄ audio_to_text.exe Ìá¹©¡£
+REM Player PRO ä¸»ç¨‹åºæ‰“åŒ…ï¼ˆV1.15.0ï¼‰
+REM   è„šæœ¬ä½äº command\ï¼Œå…ˆåˆ‡åˆ°é¡¹ç›®æ ¹ç›®å½•å†æ„å»ºï¼ˆdist\build éƒ½è½åœ¨æ ¹ï¼‰
+REM   ä½¿ç”¨ ..\command\main.specï¼šå·² excludes æ‰ funasr / torch / modelscope ç­‰
+REM   é‡å‹ä¾èµ–ï¼›è½¬å†™èƒ½åŠ›ç”±æŒ‰éœ€ä¸‹è½½çš„ audio_to_text.exe æä¾›ã€‚
 REM ============================================================
 
-REM ---- ´ò°üÇ°±¸·İ£¨ÖØ½¨»áÕûÉ¾ dist\main£¬±ØĞëÏÈ°ÑÓÃ»§Êı¾İÅ²³öÀ´£©----
-REM 1) ÓÃ»§ÅäÖÃ£ºdist\main\_internal\config
+cd /d "%~dp0.."
+if errorlevel 1 goto NO_ROOT
+
+REM ---- æ‰“åŒ…å‰å¤‡ä»½ï¼ˆé‡å»ºä¼šæ•´åˆ  dist\mainï¼Œå¿…é¡»å…ˆæŠŠç”¨æˆ·æ•°æ®æŒªå‡ºæ¥ï¼‰----
+REM 1) ç”¨æˆ·é…ç½®ï¼šdist\main\_internal\config
 if exist ".\dist\main\_internal\config" (
   if exist ".\_config_backup" rmdir ".\_config_backup" /s /q
   xcopy ".\dist\main\_internal\config\*" ".\_config_backup" /e /i /q /y >nul
 )
-REM 2) ÒÑÏÂÔØµÄÀ©Õ¹×é¼şÓëÓïÒôÄ£ĞÍ£ºdist\main\_internal\extensions
-REM    £¨audio_to_text.exe + model\modelscope£¬Ô¼ 2.8GB£¬ÖØĞÂÏÂÔØ´ú¼ÛºÜ´ó£©
+REM 2) å·²ä¸‹è½½çš„æ‰©å±•ç»„ä»¶ä¸è¯­éŸ³æ¨¡å‹ï¼šdist\main\_internal\extensions
+REM    ï¼ˆaudio_to_text.exe + model\modelscopeï¼Œçº¦ 1.5GBï¼Œé‡æ–°ä¸‹è½½ä»£ä»·å¾ˆå¤§ï¼‰
 if exist ".\dist\main\_internal\extensions" (
   if exist ".\_ext_backup" rmdir ".\_ext_backup" /s /q
   move ".\dist\main\_internal\extensions" ".\_ext_backup" >nul 2>nul
 )
 
-py -m PyInstaller main.spec --clean --noconfirm
-REM ÏÈ×¥ÍË³öÂëÔÙ»¹Ô­£¨set/pause µÈÃüÁî»á°Ñ errorlevel ³åµô£©
+py -m PyInstaller command\main.spec --clean --noconfirm
+REM å…ˆæŠ“é€€å‡ºç å†è¿˜åŸï¼ˆset/pause ç­‰å‘½ä»¤ä¼šæŠŠ errorlevel å†²æ‰ï¼‰
 set "RC=%ERRORLEVEL%"
 
 call :RESTORE
 if not "%RC%"=="0" goto BUILD_FAILED
 
 RMDIR build /s /q
+RMDIR src\__pycache__ /s /q
 echo.
-echo ´ò°üÍê³É£ºdist\main\main.exe
-echo ÓÃ»§ÅäÖÃÓëÀ©Õ¹×é¼ş£¨extensions£¬º¬Ä£ĞÍ£©ÒÑÔ­Ñù±£Áô£¬²»»á±»Ìæ»»»òÉ¾³ı
+echo æ‰“åŒ…å®Œæˆï¼šdist\main\main.exe
+echo ç”¨æˆ·é…ç½®ä¸æ‰©å±•ç»„ä»¶ï¼ˆextensionsï¼Œå«æ¨¡å‹ï¼‰å·²åŸæ ·ä¿ç•™ï¼Œä¸ä¼šè¢«æ›¿æ¢æˆ–åˆ é™¤
 if not defined NOPAUSE pause
 exit
 
+:NO_ROOT
+echo.
+echo æ— æ³•è¿›å…¥é¡¹ç›®æ ¹ç›®å½•ï¼ˆè„šæœ¬åº”æ”¾åœ¨ command\ ä¸‹ï¼‰ã€‚
+if not defined NOPAUSE pause
+exit /b 1
+
 :BUILD_FAILED
 echo.
-echo ´ò°üÊ§°Ü£¬Çë²é¿´ÉÏÃæµÄ PyInstaller Êä³ö£¨±¸·İÒÑ»¹Ô­µ½ dist\main\_internal£©
+echo æ‰“åŒ…å¤±è´¥ï¼Œè¯·æŸ¥çœ‹ä¸Šé¢çš„ PyInstaller è¾“å‡ºï¼ˆå¤‡ä»½å·²è¿˜åŸåˆ° dist\main\_internalï¼‰
 if not defined NOPAUSE pause
 exit /b 1
 
 REM ============================================================
-REM »¹Ô­±¸·İ£¨³É¹¦ / Ê§°Ü¶¼Ö´ĞĞ£¬±ÜÃâÏÂ´Î´ò°ü°Ñ±¸·İ¸²¸Ç¶ªÆú£©
+REM è¿˜åŸå¤‡ä»½ï¼ˆæˆåŠŸ / å¤±è´¥éƒ½æ‰§è¡Œï¼Œé¿å…ä¸‹æ¬¡æ‰“åŒ…æŠŠå¤‡ä»½è¦†ç›–ä¸¢å¼ƒï¼‰
 REM ============================================================
 :RESTORE
-REM 1) ÓÃ»§ÅäÖÃ
+REM 1) ç”¨æˆ·é…ç½®
 if exist ".\_config_backup" (
   if not exist ".\dist\main\_internal" mkdir ".\dist\main\_internal"
   if not exist ".\dist\main\_internal\config" mkdir ".\dist\main\_internal\config"
   xcopy ".\_config_backup\*" ".\dist\main\_internal\config\" /e /i /q /y >nul
   rmdir ".\_config_backup" /s /q
 )
-REM 2) À©Õ¹×é¼şÓëÄ£ĞÍ£¨ÕûÌåÒÆ¶¯£¬Í¬ÅÌ¼¸ºõË²Ê±£»¿çÅÌ/Ê§°ÜÔò»ØÍË xcopy£©
+REM 2) æ‰©å±•ç»„ä»¶ä¸æ¨¡å‹ï¼ˆæ•´ä½“ç§»åŠ¨ï¼ŒåŒç›˜å‡ ä¹ç¬æ—¶ï¼›è·¨ç›˜/å¤±è´¥åˆ™å›é€€ xcopyï¼‰
 if exist ".\_ext_backup" (
   if exist ".\dist\main\_internal\extensions" rmdir ".\dist\main\_internal\extensions" /s /q
   if not exist ".\dist\main\_internal" mkdir ".\dist\main\_internal"
@@ -62,6 +73,6 @@ if exist ".\_ext_backup" (
   xcopy ".\_ext_backup\*" ".\dist\main\_internal\extensions\" /e /i /q /y >nul
   rmdir ".\_ext_backup" /s /q
 )
-REM 3) ´ÓÎ´ÏÂÔØ¹ıÀ©Õ¹×é¼ş ¡ú ½¨¿ÕÄ¿Â¼£¨Ê×´Î¿ªÆô×Ô¶¯×ÖÄ»Ê±ÔÙÏÂÔØ£©
+REM 3) ä»æœªä¸‹è½½è¿‡æ‰©å±•ç»„ä»¶ â†’ å»ºç©ºç›®å½•ï¼ˆé¦–æ¬¡å¼€å¯è‡ªåŠ¨å­—å¹•æ—¶å†ä¸‹è½½ï¼‰
 if not exist ".\dist\main\_internal\extensions" mkdir ".\dist\main\_internal\extensions"
 exit /b 0

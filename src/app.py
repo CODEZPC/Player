@@ -1203,6 +1203,7 @@ class LrcPlayerApp:
 
         inner = tk.Frame(parent, bg=BG_COLOR)
         inner.pack(fill="both", expand=True, pady=(2, 0))
+        self._folder_inner = inner      # × 按钮定位参照（V1.15.0：贴面板右缘）
         self.folder_list = tk.Listbox(
             inner,
             bg=BG_COLOR, fg=FG_COLOR, font=self.list_font,
@@ -1299,8 +1300,11 @@ class LrcPlayerApp:
         self._folder_del_idx = idx
         _x, y, _w, h = bbox
         btn = self._folder_del_btn
+        # 相对**面板**（inner）贴右定位（V1.15.0）：
+        # 原先相对 Listbox relx=1.0 再往左 22px，因列表右侧还有滚动条，
+        # 视觉上就“偏左”了一截；现在直接贴面板右缘（覆盖在滚动条上）。
         # y-1 / 高 h+1：Listbox 文本区相对 place 坐标有约 1px 偏移，修正“偏下”
-        btn.place(in_=self.folder_list, relx=1.0, x=-self._px(22),
+        btn.place(in_=self._folder_inner, relx=1.0, x=-self._px(20),
                   y=max(0, y - 1), width=self._px(18), height=h + 1)
         btn.lift()
 
@@ -2942,11 +2946,166 @@ class LrcPlayerApp:
     # ==================================================================
 
     def _scan_folder(self) -> None:
-        """GUI：「打开文件夹」→ 追加到多文件夹列表并扫描（同路径仅切换缓存）。"""
-        folder = filedialog.askdirectory(title="选择歌曲文件夹")
-        if not folder:
+        """GUI：「打开文件夹」→ 可多选，逐个追加到多文件夹列表并扫描。
+
+        V1.15.0：Tk 的 `askdirectory` 不支持多选，改为自建目录选择窗
+        （Listbox `selectmode="extended"` 原生支持 Ctrl / Shift 多选）。
+        """
+        folders = self._ask_folders_multi()
+        if not folders:
             return
-        self._add_folder(folder)
+        for folder in folders:
+            self._add_folder(folder)   # 内部已做存在性/重复检查
+
+    def _ask_folders_multi(self, initialdir: str | None = None) -> list[str]:
+        """自建「选择文件夹」对话框，支持 Ctrl / Shift 多选（V1.15.0）。
+
+        Returns:
+            选中的文件夹绝对路径列表（未选中任何项时返回当前所在目录）；
+            取消返回空列表。
+        """
+        start = initialdir
+        if not start:
+            start = (self.folder_tabs[self.active_folder_index]["path"]
+                     if (self.folder_tabs and self.active_folder_index is not None
+                         and 0 <= self.active_folder_index < len(self.folder_tabs))
+                     else "")
+        if not start or not os.path.isdir(start):
+            start = os.path.expanduser("~")
+
+        result: list[str] = []
+        cur = {"dir": os.path.abspath(start)}
+
+        top = tk.Toplevel(self.root)
+        top.title("选择文件夹（可多选）")
+        top.transient(self.root)
+        top.configure(bg=BG_COLOR)
+        top.resizable(True, True)
+        w, h = self._px(520), self._px(440)
+        try:
+            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            rw, rh = self.root.winfo_width(), self.root.winfo_height()
+            x = rx + max(0, (rw - w) // 2)
+            y = ry + max(0, (rh - h) // 3)
+        except tk.TclError:
+            x = y = 200
+        top.geometry(f"{w}x{h}+{x}+{y}")
+
+        path_var = tk.StringVar(value=cur["dir"])
+        tk.Label(top, textvariable=path_var, bg=BG_COLOR, fg=FG_COLOR,
+                 font=self.info_font, anchor="w", justify="left",
+                 wraplength=w - self._px(24),
+                 padx=self._px(12), pady=self._px(8)).pack(fill="x")
+
+        tip = tk.Label(
+            top, text="Ctrl 点选多个 / Shift 连选；双击进入子文件夹",
+            bg=BG_COLOR, fg="#9AA0A6", font=self.button_font_sm,
+            anchor="w", padx=self._px(12))
+        tip.pack(fill="x")
+
+        row = tk.Frame(top, bg=BG_COLOR)
+        row.pack(fill="both", expand=True,
+                 padx=self._px(12), pady=(self._px(6), 0))
+        lb = tk.Listbox(
+            row, bg=BG_COLOR, fg=FG_COLOR, font=self.list_font,
+            selectbackground=ACCENT_COLOR, selectforeground=BG_COLOR,
+            highlightthickness=0, relief="flat", activestyle="none",
+            exportselection=False, selectmode="extended")
+        lb.pack(side="left", fill="both", expand=True)
+        sb = ttk.Scrollbar(row, command=lb.yview,
+                           style="LRC.Vertical.TScrollbar")
+        sb.pack(side="right", fill="y")
+        lb.config(yscrollcommand=sb.set)
+
+        subdirs: list[str] = []
+
+        def refresh() -> None:
+            path_var.set(cur["dir"])
+            lb.delete(0, "end")
+            subdirs.clear()
+            try:
+                names = sorted(
+                    n for n in os.listdir(cur["dir"])
+                    if os.path.isdir(os.path.join(cur["dir"], n)))
+            except OSError:
+                names = []
+            if os.path.dirname(cur["dir"]) != cur["dir"]:
+                subdirs.append("..")
+                lb.insert("end", "..")
+            for name in names:
+                subdirs.append(name)
+                lb.insert("end", name + os.sep)
+            if not subdirs:
+                lb.insert("end", "（无子文件夹）")
+
+        def go(path: str) -> None:
+            if os.path.isdir(path):
+                cur["dir"] = os.path.abspath(path)
+                refresh()
+
+        def on_open(_e=None) -> None:
+            sel = lb.curselection()
+            if not sel:
+                return
+            name = subdirs[sel[0]] if sel[0] < len(subdirs) else ""
+            if not name:
+                return
+            if name == "..":
+                go(os.path.dirname(cur["dir"]))
+            else:
+                go(os.path.join(cur["dir"], name))
+
+        def go_up() -> None:
+            parent = os.path.dirname(cur["dir"])
+            if parent and parent != cur["dir"]:
+                go(parent)
+
+        def on_ok() -> None:
+            picks: list[str] = []
+            for i in lb.curselection():
+                if i >= len(subdirs):
+                    continue
+                name = subdirs[i]
+                if name == "..":
+                    continue
+                picks.append(os.path.join(cur["dir"], name))
+            if not picks:
+                picks = [cur["dir"]]     # 未选中任何子项 → 用当前目录
+            result.extend(picks)
+            top.destroy()
+
+        lb.bind("<Double-Button-1>", on_open)
+        lb.bind("<Return>", on_open)
+
+        bar = tk.Frame(top, bg=BG_COLOR)
+        bar.pack(fill="x", padx=self._px(12),
+                 pady=(self._px(8), self._px(12)))
+        tk.Button(bar, text="上一级", command=go_up,
+                  bg=SUBTLE_COLOR, fg=FG_COLOR,
+                  activebackground=ACCENT_COLOR, activeforeground=BG_COLOR,
+                  relief="flat", bd=0, padx=self._px(12), pady=self._px(4),
+                  font=self.button_font_sm).pack(side="left")
+        tk.Button(bar, text="添加所选文件夹", command=on_ok,
+                  bg=ACCENT_COLOR, fg=BG_COLOR,
+                  activebackground=FG_COLOR, activeforeground=BG_COLOR,
+                  relief="flat", bd=0, padx=self._px(14), pady=self._px(4),
+                  font=self.button_font_sm).pack(side="right")
+        tk.Button(bar, text="取消", command=top.destroy,
+                  bg=SUBTLE_COLOR, fg=FG_COLOR,
+                  activebackground=ACCENT_COLOR, activeforeground=BG_COLOR,
+                  relief="flat", bd=0, padx=self._px(12), pady=self._px(4),
+                  font=self.button_font_sm).pack(side="right",
+                                                 padx=(0, self._px(8)))
+
+        top.bind("<Escape>", lambda _e: top.destroy())
+        refresh()
+        lb.focus_set()
+        try:
+            top.grab_set()          # 模态
+            self.root.wait_window(top)
+        except tk.TclError:
+            pass
+        return result
 
     def _start_folder_scan(self, index: int) -> None:
         """启动 folder_tabs[index] 的后台扫描。
@@ -3338,19 +3497,50 @@ class LrcPlayerApp:
     # ==================================================================
 
     def _open_file(self) -> None:
-        """打开单个音频文件并自动匹配 LRC。"""
+        """打开音频文件（V1.15.0：支持 Ctrl / Shift 多选）。
+
+        - 单选：与原行为一致（直接加载 + 自动匹配 LRC）；
+        - 多选：**全部加入插播队列**，然后立即播放第一个（其余按插播顺序播放）。
+        """
         if self._track_switch_guard("打开文件"):
             return
-        path = filedialog.askopenfilename(
+        picked = filedialog.askopenfilenames(
             title="选择音频文件",
             filetypes=[("音频文件", "*.mp3 *.wav *.ogg *.flac"), ("所有文件", "*.*")],
         )
-        if not path:
+        if not picked:
             return
+        paths = [p for p in (picked if isinstance(picked, (list, tuple))
+                             else [picked]) if p]
+        if not paths:
+            return
+        if len(paths) > 1:
+            for p in paths:
+                self.interlude_items.append(self._make_external_item(p))
+            self._refresh_interlude_list()
+            self._play_next_interlude()      # 弹出队首播放，其余留在插播列表
+            return
+        path = paths[0]
         if not self._load_audio_file(path):
             self.show_dialog("加载音频", "无法加载音频文件。", kind="error")
             return
         self._auto_load_lrc(path)
+
+    def _make_external_item(self, path: str) -> dict:
+        """为「打开文件」构造插播项（字段与文件夹扫描项一致，V1.15.0）。"""
+        try:
+            lrc = self._find_lrc_for_audio(path)
+        except Exception:
+            lrc = None
+        return {
+            "path": path,
+            "lrc": lrc,
+            "display": os.path.basename(path),
+            "track": None,
+            "album": None,
+            "artist": None,
+            "duration": get_duration_mutagen(path),
+        }
 
     def _load_audio_file(self, path: str) -> bool:
         """加载音频文件到引擎。成功返回 True。

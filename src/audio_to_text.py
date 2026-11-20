@@ -206,11 +206,21 @@ def _next_forward_index(pending, times, position: float) -> int:
 # ===========================================================================
 
 def _app_internal_dir() -> str:
-    """主程序所在目录下的 `_internal`（开发环境为脚本旁的 `_internal`）。"""
+    """主程序所在目录下的 `_internal`。
+
+    V1.15.0：源码在 `src/`，开发环境要**向上查找** `_internal`（项目根）；
+    打包环境仍是 exe 旁的 `_internal`（onefile 时回退 `sys._MEIPASS`）。
+    """
     base = os.path.dirname(os.path.abspath(sys.argv[0] or "."))
-    candidate = os.path.join(base, "_internal")
-    if os.path.isdir(candidate):
-        return candidate
+    cur = base
+    for _ in range(4):
+        candidate = os.path.join(cur, "_internal")
+        if os.path.isdir(candidate):
+            return candidate
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
     return getattr(sys, "_MEIPASS", base)      # onefile 兜底
 
 
@@ -227,23 +237,15 @@ def _component_exe_path() -> str:
 def _model_cache_dir() -> str:
     """模型包解压根目录：`_internal/extensions/model/modelscope`。
 
-    注意这是**我们自己的**约定目录（zip 解压到这里），不等于 modelscope 的
-    缓存根——见 `_modelscope_cache_root()`。
+    这也是 `MODELSCOPE_CACHE` 的取值（modelscope 1.29 会把模型放在
+    `<root>/models/<ns>/<model>`）。V1.15.0 起**不再兼容**旧的 `hub/models` 布局。
     """
     return os.path.join(_extensions_dir(), "model", "modelscope")
 
 
 def _modelscope_cache_root() -> str:
-    """模型包目录对应的 `MODELSCOPE_CACHE` 取值（自动兼容两种布局，V1.14.24）。
-
-    modelscope 1.29 在**设置了** `MODELSCOPE_CACHE` 时，把模型放在
-    `<CACHE>/models/<ns>/<model>`（不再有 `hub` 这一层）。所以：
-
-    - 模型包按 `<root>/models/...` 解压 → 直接用 `<root>`；
-    - 旧包/旧用户缓存是 `<root>/hub/models/...` → 把 CACHE 指到 `<root>/hub`，
-      这样 `<CACHE>/models` 正好命中已有文件，**不必搬动几 GB 数据**。
-    """
-    return _modelscope_cache_root_of(_model_cache_dir())
+    """`MODELSCOPE_CACHE` 的取值（V1.15.0 起只支持 `<root>/models` 一种布局）。"""
+    return _model_cache_dir()
 
 
 def _worker_model_root() -> str:
@@ -252,35 +254,14 @@ def _worker_model_root() -> str:
     if env:
         return env
     base = os.path.dirname(os.path.abspath(sys.executable or sys.argv[0] or "."))
-    return _modelscope_cache_root_of(
-        os.path.join(base, "model", "modelscope"))
-
-
-def _modelscope_cache_root_of(root: str) -> str:
-    """给定模型包目录，返回 modelscope 应使用的 `MODELSCOPE_CACHE`。
-
-    V1.14.24：**按内容**判断（空目录不算数）——
-    - `<root>/models` 里有东西 → 新布局，CACHE = `<root>`；
-    - 否则 `<root>/hub/models` 里有东西 → 旧布局，CACHE = `<root>/hub`；
-    - 都没有 → CACHE = `<root>`（下载会落到 `<root>/models`）。
-    """
-    def has_content(path: str) -> bool:
-        try:
-            return os.path.isdir(path) and bool(os.listdir(path))
-        except OSError:
-            return False
-
-    hub_models = os.path.join(root, "hub", "models")
-    if has_content(hub_models) and not has_content(os.path.join(root, "models")):
-        return os.path.join(root, "hub")
-    return root
+    return os.path.join(base, "model", "modelscope")
 
 
 def _model_files_present() -> bool:
-    """模型是否已就绪（按 modelscope 实际会读的路径判断，V1.14.24）。
+    """模型是否已就绪：`<root>/models` 下有内容才算（V1.14.24 / V1.15.0）。
 
-    旧实现只判断「`modelscope` 目录非空」，于是 `hub/models` 布局下也判为就绪，
-    但 modelscope 会去 `<CACHE>/models` 找 → 找不到就整套重下（实测 1GB+）。
+    只判断「`modelscope` 目录非空」会把 `hub/models` 等无关内容当成就绪，
+    导致 modelscope 去 `<root>/models` 找不到而整套重下。
     """
     return _models_present_under(_model_cache_dir())
 
@@ -490,8 +471,7 @@ def _ensure_worker_model(on_progress=None, root: str = "",
     主程序侧预下载时传 `_model_cache_dir()`（V1.14.22）。
 
     V1.14.24：就绪判定改为**按 modelscope 实际会读的路径**
-    （`<cache_root>/models` 非空），避免「`hub/models` 布局被误判为已就绪、
-    结果 modelscope 又整套重下」。
+    （`<root>/models` 非空）；V1.15.0 起不再兼容 `hub/models` 旧布局。
     """
     with _PACKAGE_LOCK:
         root = root or _worker_model_root()
@@ -517,9 +497,8 @@ def _ensure_worker_model(on_progress=None, root: str = "",
 
 
 def _models_present_under(root: str) -> bool:
-    """`root` 下是否已有 modelscope 能直接命中的模型文件（V1.14.24）。"""
-    cache_root = _modelscope_cache_root_of(root)
-    models_dir = os.path.join(cache_root, "models")
+    """`root` 下是否已有 modelscope 能直接命中的模型文件（`<root>/models`）。"""
+    models_dir = os.path.join(root, "models")
     try:
         if os.path.isdir(models_dir) and os.listdir(models_dir):
             return True
@@ -587,9 +566,8 @@ def _apply_model_env() -> None:
     """写入模型缓存/离线相关环境变量（**必须在导入 funasr 之前**调用）。"""
     root = _worker_model_root()
     if root:
-        # modelscope 1.29：<CACHE>/models/<ns>/<model>；旧包在 <root>/hub/models，
-        # 就自动把 CACHE 指到 hub（V1.14.24）
-        os.environ["MODELSCOPE_CACHE"] = _modelscope_cache_root_of(root)
+        # modelscope 1.29：<CACHE>/models/<ns>/<model>（V1.15.0 只支持这种布局）
+        os.environ["MODELSCOPE_CACHE"] = root
     os.environ["FUNASR_NO_UPDATE_CHECK"] = "1"
     os.environ["MODELSCOPE_DISABLE_REMOTE"] = "1"
 
@@ -1460,7 +1438,7 @@ class SubtitleWorker:
             pass
         env = os.environ.copy()
         env.update({
-            # V1.14.24：取 modelscope 实际会用的缓存根（兼容 hub/models 旧布局）
+            # V1.15.0：模型缓存根固定为 `<...>/extensions/model/modelscope`
             "MODELSCOPE_CACHE": _modelscope_cache_root(),
             "FUNASR_NO_UPDATE_CHECK": "1",
             "MODELSCOPE_DISABLE_REMOTE": "1",

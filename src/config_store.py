@@ -53,7 +53,7 @@ DEFAULTS: dict = {
 def _base_dir() -> str:
     """配置根目录（`_internal`）。
 
-    - 开发环境：脚本所在目录/_internal；
+    - 开发环境：从本文件（`src/`）向上找 `_internal`（V1.15.0 源码迁入 src/）；
     - Nuitka 打包（dist/main）：exe 旁 _internal（sys.argv[0] 目录；V1.8.6；
       与 utils.resource_path 保持同一策略）；
     - PyInstaller（旧）：sys._MEIPASS（--add-data 已把 _internal 内容放入其根）。
@@ -64,8 +64,21 @@ def _base_dir() -> str:
     if "__compiled__" in globals():     # Nuitka：exe 旁 _internal
         return os.path.join(
             os.path.dirname(os.path.abspath(sys.argv[0])), "_internal")
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        "_internal")
+    return utils_like_internal_dir(os.path.dirname(os.path.abspath(__file__)))
+
+
+def utils_like_internal_dir(start_dir: str) -> str:
+    """从 `start_dir` 向上最多 4 层找 `_internal`，找不到时退回 `start_dir/_internal`。"""
+    cur = os.path.abspath(start_dir)
+    for _ in range(4):
+        candidate = os.path.join(cur, "_internal")
+        if os.path.isdir(candidate):
+            return candidate
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return os.path.join(os.path.abspath(start_dir), "_internal")
 
 
 def data_path() -> str:

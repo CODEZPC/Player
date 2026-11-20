@@ -43,8 +43,8 @@ for pkg in COLLECT_PKGS:
     hiddenimports += pkg_hidden
 
 a = Analysis(
-    ['audio_to_text.py'],
-    pathex=[],
+    ['../src/audio_to_text.py'],
+    pathex=['../src'],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
