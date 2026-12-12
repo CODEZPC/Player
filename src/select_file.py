@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import os
+import string
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -70,13 +71,20 @@ class FileSelector:
     # ------------------------------------------------------------------
 
     def _apply(self, folders: list[str], files: list[str]) -> None:
-        """按「先文件夹、后音频」的顺序应用选择结果（V1.15.1 约定）。"""
+        """按「先文件夹、后音频」应用选择结果（V1.15.2 约定）。
+
+        V1.15.2：所有选中的音频先**加入默认播放列表**（按路径去重）并切到该列表；
+        单个音频（且未选文件夹）直接加载，多选仍进插播队列并播第一个。
+        """
         app = self.app
         for folder in folders:
             app._add_folder(folder)      # 内部已做存在性/重复检查
 
         if not files:
             return
+
+        first = app._default_add_paths(files)
+        app._select_default_list()       # 切到默认播放列表（高亮首项）
 
         # 只选了一个音频且没选文件夹 → 与旧「打开文件」单选行为一致
         if len(files) == 1 and not folders:
@@ -85,6 +93,7 @@ class FileSelector:
                 app.show_dialog("加载音频", "无法加载音频文件。", kind="error")
                 return
             app._auto_load_lrc(path)
+            app._highlight_song_index(first)
             return
 
         for path in files:
@@ -111,6 +120,39 @@ class FileSelector:
             if os.path.isdir(folder):
                 return folder
         return os.path.abspath(os.path.expanduser("~"))
+
+    # ------------------------------------------------------------------
+    # 盘符工具（V1.15.2：地址栏 = [盘符下拉][剩余路径输入框]）
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _list_drives() -> list[str]:
+        """枚举可用盘符：Windows 返回 `"C:\\\\"` 形式，其它平台返回 `/`。"""
+        if os.name != "nt":
+            return ["/"]
+        drives: list[str] = []
+        for letter in string.ascii_uppercase:
+            root = f"{letter}:\\"
+            try:
+                if os.path.exists(root):
+                    drives.append(root)
+            except OSError:
+                continue
+        return drives or ["C:\\"]
+
+    @staticmethod
+    def _split_drive(path: str) -> tuple[str, str]:
+        """把绝对路径拆成 `(盘符前缀, 去掉前缀的剩余路径)`。"""
+        try:
+            full = os.path.abspath(path)
+        except (OSError, ValueError):
+            full = path
+        drive, tail = os.path.splitdrive(full)
+        if drive:
+            prefix = drive if drive.endswith(("\\", "/")) else drive + os.sep
+        else:
+            prefix = os.sep
+        return prefix, tail.lstrip("\\/")
 
     # ==================================================================
     # 窗口内全屏 Frame 浏览器
@@ -141,10 +183,18 @@ class FileSelector:
         tk.Label(head, text="打开", bg=self.BG_COLOR, fg=self.FG_COLOR,
                  font=app.title_font, anchor="w").pack(side="left")
 
-        # ---------- 路径输入框（可直接输入路径，回车直达） ----------
+        # ---------- 地址栏：[盘符下拉][剩余路径输入框]（V1.15.2） ----------
         path_bar = tk.Frame(overlay, bg=self.BG_COLOR)
         path_bar.pack(fill="x", padx=px(18))
-        path_var = tk.StringVar(value=cur["dir"])
+
+        drive_values = self._list_drives()
+        drive_var = tk.StringVar(value=drive_values[0] if drive_values else "")
+        drive_box = ttk.Combobox(
+            path_bar, textvariable=drive_var, values=drive_values,
+            state="readonly", width=6, font=app.info_font)
+        drive_box.pack(side="left")
+
+        path_var = tk.StringVar(value="")
         path_entry = tk.Entry(
             path_bar, textvariable=path_var, bg="#2B2F37", fg=self.FG_COLOR,
             insertbackground=self.FG_COLOR, font=app.info_font,
@@ -152,7 +202,7 @@ class FileSelector:
             highlightbackground=self.SUBTLE_COLOR,
             highlightcolor=self.ACCENT_COLOR)
         path_entry.pack(side="left", fill="x", expand=True,
-                        ipady=px(4), ipadx=px(6))
+                        ipady=px(4), ipadx=px(6), padx=(px(8), 0))
 
         msg_var = tk.StringVar(value="")
         msg_lbl = tk.Label(overlay, textvariable=msg_var, bg=self.BG_COLOR,
@@ -203,7 +253,13 @@ class FileSelector:
         # ---------------- 列表刷新 ----------------
         def refresh() -> None:
             msg_var.set("")
-            path_var.set(cur["dir"])
+            prefix, tail = self._split_drive(cur["dir"])
+            values = list(drive_box.cget("values"))
+            if prefix and prefix not in values:
+                values.insert(0, prefix)
+                drive_box.config(values=values)
+            drive_var.set(prefix)
+            path_var.set(tail)
             lb.delete(0, "end")
             entries.clear()
 
@@ -270,12 +326,19 @@ class FileSelector:
                 pass
 
         def on_path_enter(_event: tk.Event | None = None) -> None:
-            """路径输入框回车：目录→进入；文件→跳到所在目录并选中。"""
+            """地址栏回车：目录→进入；文件→跳到所在目录并选中（V1.15.2）。"""
             raw = path_var.get().strip().strip('"')
             if not raw:
                 refresh()
                 return
-            target = os.path.abspath(os.path.expanduser(raw))
+            # 粘贴了完整路径（含盘符/UNC）→ 以其为准；否则拼当前盘符
+            drive, _tail = os.path.splitdrive(raw)
+            if drive:
+                target = os.path.abspath(raw)
+            else:
+                prefix = drive_var.get() or ""
+                target = os.path.abspath(
+                    os.path.join(prefix, raw.lstrip("\\/")))
             if os.path.isdir(target):
                 go(target)
                 return
@@ -290,6 +353,12 @@ class FileSelector:
                         msg_var.set("已跳到所在目录，但该文件不是支持的音频格式")
                     return
             msg_var.set("路径不存在或无法访问：" + raw)
+
+        def on_drive_change(_event: tk.Event | None = None) -> None:
+            """切换盘符 → 导航到该盘根目录。"""
+            target = drive_var.get()
+            if target:
+                go(target)
 
         def activate(idx: int) -> None:
             """双击 / 回车：文件夹进入，音频直接打开。"""
@@ -379,6 +448,7 @@ class FileSelector:
                   font=app.button_font).pack(side="right")
 
         path_entry.bind("<Return>", on_path_enter)
+        drive_box.bind("<<ComboboxSelected>>", on_drive_change)
         lb.bind("<Double-Button-1>", on_double_click)
         lb.bind("<Return>", on_list_return)
 

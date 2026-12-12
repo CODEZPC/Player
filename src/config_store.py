@@ -4,6 +4,7 @@
 {
   "folders": [path, ...],      # 已加载的文件夹（下次启动自动恢复，不存在则跳过）
   "active_folder": path|null,  # 上次选中的文件夹
+  "default_playlist": [path, ...],  # 「默认播放列表」（打开的单曲，V1.15.2；不自动剔除失效文件）
   "config": {                  # 右侧操作栏 / 播放模式 / 置顶 / 桌面歌词条 配置
     "speed", "pitch_fix", "pitch_shift", "volume",
     "lrc_offset", "balance", "gain", "play_mode", "always_on_top",
@@ -22,6 +23,7 @@ import sys
 DEFAULTS: dict = {
     "folders": [],
     "active_folder": None,
+    "default_playlist": [],   # 默认播放列表（V1.15.2：打开的单曲文件路径）
     "config": {
         "speed": 1.0,
         "pitch_fix": False,

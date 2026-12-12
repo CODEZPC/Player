@@ -88,6 +88,9 @@ LYRIC_ANCHOR_FRAC = {
 
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".ogg", ".flac"}
 
+# 不可用曲目在列表中的置灰色（V1.15.2）
+MISSING_FG = "#6A7078"
+
 
 # ===========================================================================
 # LrcPlayerApp
@@ -144,6 +147,19 @@ class LrcPlayerApp:
         self._folder_title: str | None = None        # 当前选中文件夹显示标题
         self.audio_items: list[dict[str, str | int | None]] = []
         self.audio_root: str | None = None
+        # 「默认播放列表」（V1.15.2）：文件夹列表最底部的一行，存放打开的单曲。
+        # 它**不是** folder_tabs 的成员（保持既有索引运算不受影响），仅作为
+        # 伪条目在 `_refresh_folder_list()` 末尾追加显示。
+        self.default_tab: dict = {
+            "path": None,
+            "title": "默认播放列表",
+            "items": [],
+            "status": "ready",
+            "kind": "default",
+        }
+        self.active_is_default = False      # 当前选中的是否为「默认播放列表」
+        self._song_hover_index: int | None = None
+        self._song_del_idx: int | None = None
         self.current_song_index: int | None = None
         self.viewed_song_index: int | None = None
         self._bg_cache_index = 0
@@ -333,8 +349,12 @@ class LrcPlayerApp:
         self.console.win.withdraw()
 
         if initial_file and os.path.isfile(initial_file):
+            # V1.15.2：启动时双击打开的单曲也纳入默认播放列表
+            first = self._default_add_paths([initial_file])
+            self._select_default_list()
             if self._load_audio_file(initial_file):
                 self._auto_load_lrc(initial_file)
+                self._highlight_song_index(first)
                 self._play()   # 自动开始播放
             else:
                 # 加载失败（极端瞬态）：挂起，预热完成后重试（V1.9.2）
@@ -355,8 +375,12 @@ class LrcPlayerApp:
         self.root.focus_force()
         if self._track_switch_guard("打开文件"):
             return          # 歌词编辑中：忽略外部打开（状态栏已提示）
+        # V1.15.2：外部打开的单曲也纳入默认播放列表并定位高亮
+        first = self._default_add_paths([path])
+        self._select_default_list()
         if self._load_audio_file(path):
             self._auto_load_lrc(path)
+            self._highlight_song_index(first)
             self._play()
         else:
             # 引擎尚未就绪（预热未完成等）：挂起，预热完成后重试（V1.9.2）
@@ -987,30 +1011,186 @@ class LrcPlayerApp:
         self.seek_scale.bind("<ButtonPress-1>", self._on_seek_press)
         self.seek_scale.bind("<ButtonRelease-1>", self._on_seek_release)
 
-        self.time_var = tk.StringVar(value="00:00 / --:--")
+        # ---- 右侧时间显示（V1.15.2：定宽 + 三档信息）----
+        # 宽度按最宽情形 "888:88/888:88" 定长（避免播放中数字变化导致进度条抖动），
+        # 内部文字右对齐；窗口够宽时依次追加 " -01:45" 与百分比。
+        # 百分比**单独放在自己的定宽容器**里（`pct_box`），这样它的宽度固定、
+        # 显示/隐藏不影响时间容器内部的排版。
+        # 判定规则（用户确认）：显示该档时，进度条右端仍须在**上方按钮区**的右侧。
+        self._time_templates = (
+            "888:88/888:88",
+            "888:88/888:88 -888:88",
+        )
+        self._pct_template = "888.88%"
+        self._time_pad = self._px(10)
+        self._pct_pad = self._px(6)
+        self._time_level = 0
+        self._pct_shown = False
+        self._time_widths = [self.info_font.measure(t) + 2 * self._time_pad
+                             for t in self._time_templates]
+        self._pct_width = (self.info_font.measure(self._pct_template)
+                           + 2 * self._pct_pad)
+        # 各档位需要的**总宽**（档 2 = 时间档 1 + 独立的百分比容器）
+        self._level_widths = (self._time_widths[0],
+                              self._time_widths[1],
+                              self._time_widths[1] + self._pct_width)
+
+        # 时间区外层容器：[时间定宽容器][百分比定宽容器]
+        self.time_area = tk.Frame(progress_row, bg=BG_COLOR)
+        self.time_area.pack(side="right", fill="y")
+
+        self.time_var = tk.StringVar(value="00:00/--:--")
+        # 定宽容器：宽度由 `_update_time_display_level()` 按档位设置
+        self.time_box = tk.Frame(self.time_area, bg=BG_COLOR,
+                                 width=self._time_widths[0],
+                                 height=max(self._px(20), 1))
+        self.time_box.pack(side="left", fill="y")
+        self.time_box.pack_propagate(False)
+
         time_label = tk.Label(
-            progress_row,
+            self.time_box,
             textvariable=self.time_var,
             bg=BG_COLOR,
             fg=FG_COLOR,
             font=self.info_font,
-            padx=10,
+            padx=self._time_pad,
+            anchor="e",
             cursor="hand2",
         )
-        time_label.pack(side="right")
+        time_label.pack(side="right", fill="y")
         time_label.bind("<Button-1>", self._begin_time_edit)
         self.time_label = time_label
 
         # 点击时间标签 → 就地变输入框（V1.13.6，只编辑当前时间）
         self.time_entry = tk.Entry(
-            progress_row, bg="#2B2F37", fg=FG_COLOR, font=self.info_font,
+            self.time_box, bg="#2B2F37", fg=FG_COLOR, font=self.info_font,
             insertbackground=FG_COLOR, relief="flat", highlightthickness=1,
             highlightbackground=SUBTLE_COLOR, highlightcolor=ACCENT_COLOR,
-            justify="center", width=9)
+            justify="right")
         self.time_entry.bind("<Return>", self._commit_time_edit)
         self.time_entry.bind("<Escape>", self._cancel_time_edit)
         self.time_entry.bind("<FocusOut>", self._cancel_time_edit)
         self._time_editing = False
+
+        # 百分比：独立定宽容器（仅档 2 且有时长时显示，见 `_sync_time_region`）
+        self.pct_var = tk.StringVar(value="")
+        self.pct_box = tk.Frame(self.time_area, bg=BG_COLOR,
+                                width=self._pct_width,
+                                height=max(self._px(20), 1))
+        self.pct_box.pack_propagate(False)
+        self.pct_label = tk.Label(
+            self.pct_box, textvariable=self.pct_var, bg=BG_COLOR,
+            fg=FG_COLOR, font=self.info_font,
+            padx=self._pct_pad, anchor="e")
+        self.pct_label.pack(side="right", fill="y")
+
+        progress_row.bind("<Configure>", self._on_progress_row_configure)
+
+    def _on_progress_row_configure(self, event: tk.Event | None = None) -> None:
+        """进度行尺寸变化 → 重新判定时间显示档位（V1.15.2）。
+
+        `<Configure>` 回调里 `winfo_width()` 可能仍是旧值（布局尚未重排），
+        因此优先使用事件自带的 `width`（就是本次的新宽度）。
+        """
+        width = getattr(event, "width", None) if event is not None else None
+        self._update_time_display_level(row_width=width)
+
+    def _update_time_display_level(self, row_width: int | None = None) -> None:
+        """按可用宽度选择时间显示档位（0/1/2）并同步定宽容器宽度。
+
+        判定（用户确认）：显示该档文本时，进度条右端仍须在上方按钮区右侧，
+        即 `进度行宽 - 时间宽 >= 按钮区宽`。
+
+        **按钮区宽必须用 `winfo_reqwidth()`**：`_btn_container` 是
+        `pack(fill="x")`，`winfo_width()` 会随窗口拉伸等于整行宽，
+        用它判定会导致 `行宽 - 时间宽 >= 行宽` 恒不成立（档位永远掉到 0，
+        表现为「窗口拉伸后时间样式不变化」）。各列 `grid weight=0`，
+        所以 `winfo_reqwidth()` 恒为 4 个按钮的真实总宽。
+        """
+        try:
+            if row_width and int(row_width) > 1:
+                row_w = int(row_width)
+            else:
+                row_w = self._progress_row.winfo_width()
+            btn_w = self._btn_container.winfo_reqwidth()
+        except (AttributeError, tk.TclError):
+            return
+        if row_w <= 1:
+            return
+        level = 0
+        for candidate in (2, 1):
+            if row_w - self._level_widths[candidate] >= btn_w:
+                level = candidate
+                break
+        if level == self._time_level:
+            self._sync_time_region()
+            return
+        self._time_level = level
+        try:
+            self.time_box.config(width=self._time_widths[min(level, 1)])
+        except tk.TclError:
+            pass
+        self._sync_time_region()
+        # 档位变化后立即用当前时间重绘（避免等到下一次 tick）
+        try:
+            self._set_time_display(self._current_time())
+        except Exception:
+            pass
+
+    def _sync_time_region(self) -> None:
+        """按档位与时长挂载/卸载「百分比」定宽容器（幂等，V1.15.2）。
+
+        百分比独立成容器后，显示/隐藏只影响它与时间容器之间的排布，
+        不会扰动时间容器内部（定宽 + 右对齐）。
+        """
+        want = self._time_level >= 2 and bool(self.duration)
+        if want == self._pct_shown:
+            return
+        self._pct_shown = want
+        try:
+            if want:
+                self.pct_box.pack(side="left", fill="y")
+            else:
+                self.pct_box.pack_forget()
+                self.pct_var.set("")     # 隐藏时清空，避免残留旧百分比
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _set_time_display(self, current: float) -> None:
+        """刷新时间区（时间文本 + 独立百分比容器），V1.15.2。"""
+        self._sync_time_region()
+        try:
+            self.time_var.set(self._time_text(current))
+        except tk.TclError:
+            pass
+        if self._pct_shown:
+            try:
+                self.pct_var.set(self._pct_text(current))
+            except tk.TclError:
+                pass
+
+    def _time_text(self, current: float) -> str:
+        """生成时间文本（不含百分比）。
+
+        档位 0：`01:05/02:50`；档位 ≥1：`01:05/02:50 -01:45`
+        （无时长时只显示基础档）。百分比由 `_pct_text` 单独提供。
+        """
+        cur = max(0.0, float(current or 0.0))
+        dur = float(self.duration or 0.0)
+        text = f"{format_time(cur)}/{format_time(self.duration)}"
+        if dur <= 0:
+            return text
+        if self._time_level >= 1:
+            text += f" -{format_time(max(0.0, dur - cur))}"
+        return text
+
+    def _pct_text(self, current: float) -> str:
+        """生成百分比文本（不含前导空格，独立容器内右对齐）。"""
+        cur = max(0.0, float(current or 0.0))
+        dur = float(self.duration or 0.0)
+        if dur <= 0:
+            return ""
+        return f"{min(100.0, cur / dur * 100.0):.2f}%"
 
     # ------------------------------------------------------------------
     # 时间输入（V1.13.6：点击播放条右侧时间就地编辑跳转）
@@ -1054,7 +1234,8 @@ class LrcPlayerApp:
             self.time_label.pack_forget()
             self.time_entry.delete(0, "end")
             self.time_entry.insert(0, format_time(self._current_time()))
-            self.time_entry.pack(side="right", padx=(10, 0))
+            self.time_entry.pack(side="right", fill="both", expand=True,
+                                 padx=self._px(2), pady=self._px(2))
             self.time_entry.focus_set()
             self.time_entry.select_range(0, "end")
         except tk.TclError:
@@ -1066,7 +1247,7 @@ class LrcPlayerApp:
         self._time_editing = False
         try:
             self.time_entry.pack_forget()
-            self.time_label.pack(side="right")
+            self.time_label.pack(side="right", fill="y")
         except tk.TclError:
             pass
 
@@ -1134,6 +1315,18 @@ class LrcPlayerApp:
         )
         self.song_list.pack(side="left", fill="both", expand=True)
         self.song_list.bind("<<ListboxSelect>>", self._on_song_select)
+        # 悬浮 × 删除按钮（V1.15.2）：「默认播放列表」下从列表移除该歌曲
+        self._song_inner = list_inner
+        self.song_list.bind("<Motion>", self._on_song_motion)
+        self.song_list.bind("<Leave>", self._on_song_leave)
+        self._song_del_btn = tk.Button(
+            list_inner, text="×", command=self._remove_hover_song,
+            bg=SUBTLE_COLOR, fg="#FF7777",
+            activebackground="#6B1010", activeforeground="#FF5555",
+            relief="flat", bd=0, padx=0, pady=0, font=self.list_font)
+        self._song_del_btn.place_forget()
+        self._song_del_btn.bind("<Enter>", self._on_song_del_enter)
+        self._song_del_btn.bind("<Leave>", self._on_song_del_leave)
 
         song_scroll = ttk.Scrollbar(
             list_inner, command=self.song_list.yview, style="LRC.Vertical.TScrollbar")
@@ -1246,26 +1439,48 @@ class LrcPlayerApp:
     # ==================================================================
 
     def _reload_all_folders(self) -> None:
-        """重新扫描全部已打开文件夹（V1.12.15，应对文件新增/删除）。
+        """重新扫描全部已打开文件夹，并检查默认播放列表可用性。
 
-        保留当前播放（扫描不影响播放），扫描完成后若正在播放的曲目仍在
-        列表里则恢复高亮/选中（见 `_restore_reload_highlight`）。
+        V1.12.15：扫描不影响播放，完成后若正在播放的曲目仍在列表里
+        则恢复高亮/选中（见 `_restore_reload_highlight`）。
+        V1.15.2：同时重新检测「默认播放列表」里的文件是否仍存在。
         """
-        if not self.folder_tabs:
+        if not self.folder_tabs and not self.default_tab["items"]:
             self._hint_status("尚未打开文件夹", kind="warning")
             return
         self._reload_restore_path = self.audio_path
-        self._hint_status(f"正在重载 {len(self.folder_tabs)} 个文件夹…")
+        missing = self._check_default_missing()
+        if self.folder_tabs:
+            hint = f"正在重载 {len(self.folder_tabs)} 个文件夹…"
+            if missing:
+                hint = (f"正在重载 {len(self.folder_tabs)} 个文件夹"
+                        f"（{missing} 个文件不可用）…")
+        else:
+            hint = f"默认播放列表有 {missing} 个文件不可用"
+        self._hint_status(hint)
         for i in range(len(self.folder_tabs)):
             self._start_folder_scan(i)
+        if self.active_is_default:
+            self._refresh_song_list()
 
     def _refresh_folder_list(self) -> None:
-        """重建文件夹列表显示，并同步高亮当前选中项。"""
+        """重建文件夹列表显示（末尾追加「默认播放列表」）并同步高亮。"""
         self.folder_list.delete(0, "end")
         for tab in self.folder_tabs:
             title = tab.get("title") or os.path.basename(tab.get("path") or "")
             self.folder_list.insert("end", title)
-        if self.active_folder_index is not None:
+        # 伪条目：默认播放列表始终位于最底部（V1.15.2）
+        self.folder_list.insert("end", self.default_tab.get("title")
+                                or "默认播放列表")
+        if self.active_is_default:
+            idx = len(self.folder_tabs)
+            self.folder_list.selection_clear(0, "end")
+            self.folder_list.selection_set(idx)
+            try:
+                self.folder_list.see(idx)
+            except tk.TclError:
+                pass
+        elif self.active_folder_index is not None:
             self.folder_list.selection_clear(0, "end")
             self.folder_list.selection_set(self.active_folder_index)
             try:
@@ -1279,10 +1494,17 @@ class LrcPlayerApp:
         sel = self.folder_list.curselection()
         if not sel:
             return
-        self._select_folder_by_index(sel[0])
+        index = sel[0]
+        if index >= len(self.folder_tabs):
+            self._select_default_list()      # 末行 = 默认播放列表（V1.15.2）
+            return
+        self._select_folder_by_index(index)
 
     def _on_folder_motion(self, event: tk.Event) -> None:
-        """鼠标在文件夹列表移动：定位所在行，在行右端显示 ×（幂等防闪烁）。"""
+        """鼠标在文件夹列表移动：定位所在行，在行右端显示 ×（幂等防闪烁）。
+
+        V1.15.2：末行为「默认播放列表」伪条目，该行**不显示** ×。
+        """
         if not self.folder_tabs:
             return
         try:
@@ -1308,10 +1530,9 @@ class LrcPlayerApp:
         _x, y, _w, h = bbox
         btn = self._folder_del_btn
         # 相对**面板**（inner）贴右定位（V1.15.0）：直接贴面板右缘。
-        # V1.15.1：在上一版基础上再右移 2px、下移 2px（用户目测偏左偏上）。
-        # y-1→y+1：Listbox 文本区相对 place 坐标有约 1px 偏移，再加 2px 下移。
-        btn.place(in_=self._folder_inner, relx=1.0, x=-self._px(18),
-                  y=max(0, y + 1), width=self._px(18), height=h + 1)
+        # V1.15.2：在 V1.15.1 基础上再左移 1px、上移 1px（用户目测微调）。
+        btn.place(in_=self._folder_inner, relx=1.0, x=-self._px(19),
+                  y=max(0, y), width=self._px(18), height=h + 1)
         btn.lift()
 
     def _on_folder_del_enter(self, _event: tk.Event | None = None) -> None:
@@ -1356,15 +1577,17 @@ class LrcPlayerApp:
         self._hide_folder_del()
         if idx is None:
             return
-        if 0 <= idx < len(self.folder_tabs):
+        if 0 <= idx < len(self.folder_tabs):      # 末行（默认播放列表）不可删
             self._remove_folder_by_index(idx)
 
     def _update_songlist_title(self) -> None:
-        """更新右侧歌曲列表标题：显示当前选中文件夹名。"""
+        """更新右侧歌曲列表标题：显示当前选中文件夹名（或默认播放列表）。"""
         lbl = getattr(self, "_songlist_label", None)
         if lbl is None:
             return
-        if (self.active_folder_index is not None
+        if self.active_is_default:
+            lbl.config(text="歌曲列表 - 默认播放列表")
+        elif (self.active_folder_index is not None
                 and 0 <= self.active_folder_index < len(self.folder_tabs)):
             name = self.folder_tabs[self.active_folder_index].get("title") \
                 or os.path.basename(
@@ -1373,6 +1596,43 @@ class LrcPlayerApp:
             lbl.config(text=f"歌曲列表 - {name}")
         else:
             lbl.config(text="歌曲列表")
+
+    def _select_default_list(self) -> None:
+        """选中「默认播放列表」（V1.15.2）：右侧列表改为展示其中的单曲。"""
+        self.active_is_default = True
+        self.active_folder_index = None
+        self.audio_root = None
+        self.audio_items = self.default_tab["items"]
+        self._folder_title = self.default_tab.get("title") or "默认播放列表"
+        self._refresh_folder_list()
+        self._update_songlist_title()
+
+        playing_path = self.audio_path
+        found = None
+        if playing_path:
+            for i, it in enumerate(self.audio_items):
+                if it.get("path") == playing_path:
+                    found = i
+                    break
+        if found is not None:
+            self.current_song_index = found
+            self.viewed_song_index = found
+            self._refresh_song_list()
+            self.song_list.selection_set(found)
+            self.song_list.see(found)
+            self._show_song_info_for_index(found)
+        else:
+            self.current_song_index = None
+            self.viewed_song_index = None
+            self.song_list.selection_clear(0, "end")
+            self._clear_song_info()
+            self._refresh_song_list()
+        if self.audio_items and any(
+                it.get("duration") is None and not it.get("missing")
+                for it in self.audio_items):
+            self._start_bg_cache()
+        self._update_controls_state()
+        self._refresh_status_bar()
 
     def _add_folder(self, folder: str) -> str:
         """把文件夹加入多文件夹列表并选中（若已存在仅选中缓存，不重扫）。
@@ -1416,6 +1676,7 @@ class LrcPlayerApp:
         """切换当前选中文件夹：把其缓存结果挂到 audio_items 并刷新右侧列表。"""
         if index < 0 or index >= len(self.folder_tabs):
             return
+        self.active_is_default = False       # 选中真实文件夹（V1.15.2）
         self.active_folder_index = index
         tab = self.folder_tabs[index]
         self.audio_root = tab.get("path")
@@ -1491,6 +1752,225 @@ class LrcPlayerApp:
             self._update_songlist_title()
             self._update_controls_state()
             self._refresh_status_bar()
+
+    # ==================================================================
+    # 默认播放列表（V1.15.2：文件夹列表最底部一行，存放打开的单曲）
+    # ==================================================================
+
+    def _make_default_item(self, path: str) -> dict:
+        """构造默认播放列表条目（不读时长，交给 `_start_bg_cache` 后台补）。"""
+        try:
+            lrc = self._find_lrc_for_audio(path)
+        except Exception:
+            lrc = None
+        return {
+            "path": path,
+            "lrc": lrc,
+            "display": os.path.basename(path),
+            "track": None,
+            "album": None,
+            "artist": None,
+            "duration": None,
+            "missing": not os.path.isfile(path),
+        }
+
+    def _default_index_of(self, path: str) -> int | None:
+        """某路径在默认播放列表中的索引（不存在返回 None，按完整路径去重）。"""
+        if not path:
+            return None
+        key = os.path.normcase(os.path.abspath(path))
+        for i, item in enumerate(self.default_tab["items"]):
+            other = item.get("path") or ""
+            if other and os.path.normcase(os.path.abspath(other)) == key:
+                return i
+        return None
+
+    def _default_add_paths(self, paths: list[str]) -> int | None:
+        """把若干音频路径加入默认播放列表（按路径去重），返回首项索引。"""
+        items = self.default_tab["items"]
+        first: int | None = None
+        added = False
+        for path in paths:
+            if not path:
+                continue
+            idx = self._default_index_of(path)
+            if idx is None:
+                items.append(self._make_default_item(path))
+                idx = len(items) - 1
+                added = True
+            if first is None:
+                first = idx
+        if added:
+            self._schedule_config_save()
+            self._refresh_folder_list()
+            if self.active_is_default:
+                self._refresh_song_list()
+        return first
+
+    def _highlight_song_index(self, index: int | None) -> None:
+        """在当前歌曲列表中选中并高亮某首（打开单曲后定位用）。"""
+        if index is None or index < 0 or index >= len(self.audio_items):
+            return
+        self.current_song_index = index
+        self.viewed_song_index = index
+        try:
+            self.song_list.selection_clear(0, "end")
+            self.song_list.selection_set(index)
+            self.song_list.see(index)
+        except tk.TclError:
+            return
+        self._show_song_info_for_index(index)
+        self._refresh_il_buttons()
+
+    def _check_default_missing(self) -> int:
+        """重新检测默认播放列表内文件可用性，返回不可用数量（V1.15.2）。"""
+        count = 0
+        for item in self.default_tab["items"]:
+            path = item.get("path") or ""
+            missing = not (path and os.path.isfile(path))
+            item["missing"] = missing
+            if missing:
+                count += 1
+        return count
+
+    def _default_remove_index(self, index: int) -> None:
+        """从默认播放列表移除某首歌（仅移除条目；正在播放则保留播放）。"""
+        if not self.active_is_default:
+            return
+        items = self.default_tab["items"]
+        if index < 0 or index >= len(items):
+            return
+        items.pop(index)
+        if self.current_song_index is not None:
+            if self.current_song_index == index:
+                self.current_song_index = None
+            elif self.current_song_index > index:
+                self.current_song_index -= 1
+        if self.viewed_song_index is not None:
+            if self.viewed_song_index == index:
+                self.viewed_song_index = None
+                self._clear_song_info()
+            elif self.viewed_song_index > index:
+                self.viewed_song_index -= 1
+        self._hide_song_del()
+        self._refresh_song_list()
+        self._schedule_config_save()
+
+    def _clear_missing_from_default(self) -> None:
+        """移除默认播放列表内**全部**不可用项（V1.15.2）。"""
+        if not self.active_is_default:
+            return
+        items = self.default_tab["items"]
+        keep = [it for it in items if not it.get("missing")]
+        if len(keep) == len(items):
+            return
+        items[:] = keep
+        playing = self.audio_path
+        self.current_song_index = None
+        if playing:
+            for i, it in enumerate(items):
+                if it.get("path") == playing:
+                    self.current_song_index = i
+                    break
+        self.viewed_song_index = None
+        self._clear_song_info()
+        self._hide_song_del()
+        self._refresh_song_list()
+        self._schedule_config_save()
+
+    def _on_missing_song_clicked(self, index: int) -> None:
+        """点击不可用歌曲：全窗口弹窗（取消 / 清除 / 清除全部）。"""
+        items = self.default_tab["items"]
+        if not (0 <= index < len(items)):
+            return
+        if not items[index].get("missing"):
+            return
+        total = self._check_default_missing()
+        if not total:
+            self._refresh_song_list()
+            return
+        choice = self.show_dialog(
+            "歌曲文件不可用",
+            "歌曲文件不可用，此文件可能被移动/删除，"
+            f"当前列表下共有{total}个文件不可用，是否清除？",
+            kind="warning",
+            buttons=(("清除全部", "clear_all"),
+                     ("清除", "clear_one"),
+                     ("取消", "cancel")),
+        )
+        if choice == "clear_all":
+            self._clear_missing_from_default()
+        elif choice == "clear_one":
+            self._default_remove_index(index)
+
+    # ---------- 歌曲列表行尾 ×（仅默认播放列表） ----------
+
+    def _on_song_motion(self, event: tk.Event) -> None:
+        """鼠标在歌曲列表移动：默认播放列表下在行右端显示 ×（V1.15.2）。"""
+        if not self.active_is_default or not self.audio_items:
+            self._hide_song_del()
+            return
+        try:
+            idx = self.song_list.nearest(event.y)
+        except tk.TclError:
+            return
+        if idx < 0 or idx >= len(self.audio_items):
+            self._hide_song_del()
+            return
+        try:
+            bbox = self.song_list.bbox(idx)
+        except tk.TclError:
+            bbox = None
+        if not bbox:
+            self._hide_song_del()
+            return
+        if (self._song_hover_index == idx and self._song_del_idx == idx
+                and self._song_del_btn.winfo_ismapped()):
+            return
+        self._song_hover_index = idx
+        self._song_del_idx = idx
+        _x, y, _w, h = bbox
+        btn = self._song_del_btn
+        btn.place(in_=self._song_inner, relx=1.0, x=-self._px(19),
+                  y=max(0, y), width=self._px(18), height=h + 1)
+        btn.lift()
+
+    def _on_song_del_enter(self, _event: tk.Event | None = None) -> None:
+        """鼠标进入歌曲 × 按钮：置顶保持可见（避免列表 Leave 闪烁）。"""
+        try:
+            if self._song_del_btn.winfo_ismapped():
+                self._song_del_btn.lift()
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _on_song_del_leave(self, _event: tk.Event | None = None) -> None:
+        """鼠标离开歌曲 × 按钮：指针已不在其内则隐藏。"""
+        if self._pointer_in_widget(self._song_del_btn):
+            return
+        self._hide_song_del()
+
+    def _on_song_leave(self, _event: tk.Event | None = None) -> None:
+        """鼠标离开歌曲列表：若指针仍悬停在 × 上则保留，否则隐藏。"""
+        if self._pointer_in_widget(self._song_del_btn):
+            return
+        self._hide_song_del()
+
+    def _hide_song_del(self) -> None:
+        """隐藏歌曲行 × 并清空悬浮行记录（幂等）。"""
+        try:
+            self._song_del_btn.place_forget()
+        except (AttributeError, tk.TclError):
+            pass
+        self._song_hover_index = None
+        self._song_del_idx = None
+
+    def _remove_hover_song(self, _event: tk.Event | None = None) -> None:
+        """移除当前悬浮行对应的歌曲（默认播放列表）。"""
+        idx = self._song_hover_index
+        self._hide_song_del()
+        if idx is None:
+            return
+        self._default_remove_index(idx)
 
     # ==================================================================
     # 右侧栏：封面 + 插播列表 + 按钮区
@@ -3126,6 +3606,8 @@ class LrcPlayerApp:
         for i, item in enumerate(items_snapshot):
             if generation != self._bg_cache_gen:
                 return
+            if item.get("missing"):       # 不可用文件不读元数据（V1.15.2）
+                continue
             path = item.get("path")
             if path:
                 dur = get_duration_mutagen(path)
@@ -3204,10 +3686,13 @@ class LrcPlayerApp:
         return None, album, artist
 
     def _refresh_song_list(self) -> None:
-        """刷新 Listbox 中的歌曲显示（空态文案按当前文件夹状态区分）。"""
+        """刷新 Listbox 中的歌曲显示（空态文案按当前选中项区分；不可用项置灰）。"""
         self.song_list.delete(0, "end")
+        self._hide_song_del()
         if not self.audio_items:
-            if (self.active_folder_index is not None
+            if self.active_is_default:
+                self.song_list.insert("end", "默认播放列表为空")
+            elif (self.active_folder_index is not None
                     and 0 <= self.active_folder_index < len(self.folder_tabs)
                     and self.folder_tabs[self.active_folder_index].get("status")
                     == "loading"):
@@ -3218,8 +3703,11 @@ class LrcPlayerApp:
                 self.song_list.insert("end", "尚未加载文件夹")
             self._refresh_status_bar()
             return
-        for item in self.audio_items:
+        for i, item in enumerate(self.audio_items):
             self.song_list.insert("end", item.get("display") or "")
+            if item.get("missing"):
+                # 文件已被移动/删除：置灰（点击时弹窗询问，V1.15.2）
+                self.song_list.itemconfig(i, foreground=MISSING_FG)
         self._refresh_status_bar()
 
     # ==================================================================
@@ -3235,6 +3723,10 @@ class LrcPlayerApp:
             return
         index = selection[0]
         if index >= len(self.audio_items):
+            return
+        if self.audio_items[index].get("missing"):
+            # 不可用文件：不当成普通选中，改弹窗询问（V1.15.2）
+            self.root.after(0, lambda i=index: self._on_missing_song_clicked(i))
             return
         self.viewed_song_index = index
         self._show_song_info_for_index(index)
@@ -3337,6 +3829,9 @@ class LrcPlayerApp:
             return
         if self.viewed_song_index < 0 or self.viewed_song_index >= len(self.audio_items):
             return
+        if self.audio_items[self.viewed_song_index].get("missing"):
+            self._on_missing_song_clicked(self.viewed_song_index)
+            return
         self._load_track_by_index(self.viewed_song_index, autoplay=True)
 
     # ==================================================================
@@ -3404,6 +3899,11 @@ class LrcPlayerApp:
         if self._track_switch_guard():
             return
         if index < 0 or index >= len(self.audio_items):
+            return
+        if self.audio_items[index].get("missing"):
+            item = self.audio_items[index]
+            self._hint_status(
+                f"歌曲文件不可用：{item.get('display') or ''}", kind="warning")
             return
         path = self.audio_items[index].get("path")
         if not path:
@@ -3988,8 +4488,7 @@ class LrcPlayerApp:
             target = float(value)
         except ValueError:
             return
-        self.time_var.set(
-            f"{format_time(target)} / {format_time(self.duration)}")
+        self._set_time_display(target)
         self._sync_lyrics(target)
 
     # ==================================================================
@@ -4050,8 +4549,7 @@ class LrcPlayerApp:
             self.play_started_at = time.monotonic() - seconds
             self.is_playing = True
         self.seek_var.set(seconds)
-        self.time_var.set(
-            f"{format_time(seconds)} / {format_time(self.duration)}")
+        self._set_time_display(seconds)
         self._sync_lyrics(seconds)
 
     def _seek_back_10s(self) -> None:
@@ -4460,6 +4958,9 @@ class LrcPlayerApp:
             "config": self._collect_config(),
             "folders": [t.get("path") for t in self.folder_tabs],
             "active_folder": None,
+            # 默认播放列表（V1.15.2）：只存路径，失效项也保留（用户可能只是暂时移走）
+            "default_playlist": [it.get("path") for it in self.default_tab["items"]
+                                 if it.get("path")],
         }
         if (self.active_folder_index is not None
                 and 0 <= self.active_folder_index < len(self.folder_tabs)):
@@ -4628,6 +5129,7 @@ class LrcPlayerApp:
         """启动时读取 data.json：应用配置；计划恢复文件夹（后台自动扫描，跳过缺失）。"""
         data = config_store.load()
         self._apply_config_values(data.get("config") or {})
+        self._restore_default_playlist(data.get("default_playlist") or [])
         self.root.after(0, self._restore_saved_folders)
         # V1.14.22：启动时若自动字幕已开启，静默检查并预下载缺失资源
         #（延迟 1.5s 让主界面/文件夹恢复先跑完；缺资源不弹窗，失败只状态栏提示）
@@ -4645,6 +5147,9 @@ class LrcPlayerApp:
                 self._add_folder(fp)   # 内部已做存在性/重复检查
                 added = True
         if not added:
+            # 没有任何文件夹：若默认播放列表有内容，直接选中它（V1.15.2）
+            if self.default_tab["items"]:
+                self._select_default_list()
             return
         # 恢复上次选中：优先 active_folder（若仍在列表），否则选中第一个
         if isinstance(active, str) and active:
@@ -4656,6 +5161,23 @@ class LrcPlayerApp:
                     return
         if self.folder_tabs:
             self._select_folder_by_index(0)
+
+    def _restore_default_playlist(self, paths: list) -> None:
+        """启动时恢复「默认播放列表」（V1.15.2）：只收字符串路径并去重。"""
+        items = self.default_tab["items"]
+        items.clear()
+        seen: set[str] = set()
+        for path in paths:
+            if not isinstance(path, str) or not path:
+                continue
+            key = os.path.normcase(os.path.abspath(path))
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(self._make_default_item(path))
+        self._check_default_missing()
+        self._refresh_folder_list()
+        self._refresh_song_list()
 
     # ==================================================================
     # 重置：清除配置 / 文件夹 / 播放与插播状态（文件不删除）
@@ -4713,6 +5235,8 @@ class LrcPlayerApp:
         # 清空文件夹（中止扫描）
         self.folder_tabs.clear()
         self.active_folder_index = None
+        self.active_is_default = False
+        self.default_tab["items"].clear()   # 默认播放列表一并清空（V1.15.2）
         self.audio_root = None
         self.audio_items = []
         self.current_song_index = None
@@ -4763,8 +5287,7 @@ class LrcPlayerApp:
         self.play_started_at = None
         self.user_seeking = False
         self.seek_var.set(0.0)
-        dur_str = format_time(self.duration)
-        self.time_var.set(f"00:00 / {dur_str}")
+        self._set_time_display(0.0)
         self._highlight_line(-1)
         self._sync_translation(0.0)   # 回到起点：翻译按独立时间轴重新定位
         self.play_pause_btn.config(text="播放")
@@ -5359,8 +5882,7 @@ class LrcPlayerApp:
         start = line_time + self.lrc_offset / 100
         self._seek_to(max(0.0, min(start, self.duration)))
         target = float(self.seek_var.get())
-        self.time_var.set(
-            f"{format_time(target)} / {format_time(self.duration)}")
+        self._set_time_display(target)
         self._sync_lyrics(target)
 
     def _show_cover_fullscreen(self, _event: tk.Event | None = None) -> None:
@@ -5945,13 +6467,11 @@ class LrcPlayerApp:
                 current = self._current_time()
                 if self.duration:
                     self.seek_var.set(current)
-                self.time_var.set(
-                    f"{format_time(current)} / {format_time(self.duration)}")
+                self._set_time_display(current)
                 self._sync_lyrics(current)
         elif self.is_paused and not self.user_seeking:
             current = self._current_time()
-            self.time_var.set(
-                f"{format_time(current)} / {format_time(self.duration)}")
+            self._set_time_display(current)
         # 浮层底部进度块（浮层未打开时内部直接返回；V1.12.11）
         self._update_overlay_progress()
         self.root.after(TICK_INTERVAL_MS, self._tick)
