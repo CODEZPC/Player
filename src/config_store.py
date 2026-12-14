@@ -48,6 +48,7 @@ DEFAULTS: dict = {
         "translate_engine": "bing",  # 翻译引擎：bing / bilibili（V1.14.0）
         "auto_subtitle": False,  # 自动字幕（V1.14.0；V1.14.3 接入转写）
         "translate_parallel": 7,  # 翻译并行度 1~10（V1.14.3）
+        "theme": "dark",        # 主题（V1.15.3；重启后生效）
     },
 }
 

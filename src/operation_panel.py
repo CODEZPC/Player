@@ -11,6 +11,8 @@
 import tkinter as tk
 from tkinter import ttk
 
+import theme
+
 # 「自定义」锚点九宫格按钮文本（3 行 × 3 列，行内/行间无缝）
 LYRIC_ANCHOR_SYMBOLS = {"tl": "↖", "t": "↑", "tr": "↗",
                         "l": "←", "c": "·", "r": "→",
@@ -30,8 +32,9 @@ class SmoothScrollFrame(tk.Frame):
     SNAP = 0.5               # 差值小于此值直接吸附，避免无限逼近
     WHEEL_SKIP = {"Text", "Listbox"}   # 这些控件上滚轮交给控件自身
 
-    def __init__(self, master, bg: str = "#23272E",
+    def __init__(self, master, bg: str | None = None,
                  scrollbar_style: str | None = None, **kwargs) -> None:
+        bg = bg or theme.BG_COLOR          # 默认取当前主题底色（V1.15.3）
         super().__init__(master, bg=bg, **kwargs)
         self._bg = bg
 
@@ -267,12 +270,21 @@ class OperationPanel:
 
     def __init__(self, app, parent: tk.Frame) -> None:
         # 延迟导入：app 在本模块导入时尚未定义这些常量
-        from app import BG_COLOR, FG_COLOR, ACCENT_COLOR, SUBTLE_COLOR
+        from app import (ACCENT_COLOR, ACCENT_DARK, BG_COLOR, DANGER_BG,
+                         DANGER_FG, DIALOG_WARNING_FG, DISABLED_FG, FG_COLOR,
+                         FOOTER_FG, SUBTLE_COLOR, SUCCESS_BG, SUCCESS_FG)
         self.app = app
         self.BG_COLOR = BG_COLOR
         self.FG_COLOR = FG_COLOR
         self.ACCENT_COLOR = ACCENT_COLOR
         self.SUBTLE_COLOR = SUBTLE_COLOR
+        self.ACCENT_DARK = ACCENT_DARK
+        self.DANGER_BG = DANGER_BG
+        self.DANGER_FG = DANGER_FG
+        self.WARN_FG = DIALOG_WARNING_FG
+        self.DISABLED_FG = DISABLED_FG
+        self.SUCCESS_BG = SUCCESS_BG
+        self.SUCCESS_FG = SUCCESS_FG
 
         # 拖动状态
         self._speed_dragging = False
@@ -294,7 +306,7 @@ class OperationPanel:
         self.trans_btns: dict[bool, tk.Button] = {}    # 歌词自动翻译（V1.14.0）
         self.subtitle_btns: dict[bool, tk.Button] = {}  # 自动字幕（V1.14.0，锁定）
         self.dev_btns: dict[bool, tk.Button] = {}      # 开发者选项（V1.14.0）
-        self.FOOTER_FG = "#6E747C"                     # 底部信息灰色（V1.12.0）
+        self.FOOTER_FG = FOOTER_FG                    # 底部信息灰色（V1.12.0；V1.15.3 随主题）
         self._footer_hours = -1
 
         # 「歌词选项」行引用（模式变化时控制显隐/重排）
@@ -371,15 +383,17 @@ class OperationPanel:
 
         # 拖拽条（拖动时覆盖标题行）：左半取消（红）/ 右半重置（蓝）
         self.speed_drag_bar = tk.Frame(speed_frame, height=self._px(36))
-        self.speed_cancel_part = tk.Frame(self.speed_drag_bar, bg="#6B1010")
+        self.speed_cancel_part = tk.Frame(self.speed_drag_bar,
+                                          bg=self.DANGER_BG)
         self.speed_cancel_part.pack(side="left", fill="both", expand=True)
         tk.Label(self.speed_cancel_part, text="取消",
-                 bg="#6B1010", fg="#FF5555",
+                 bg=self.DANGER_BG, fg=self.DANGER_FG,
                  font=self.app.button_font_sm).pack(expand=True)
-        self.speed_reset_part = tk.Frame(self.speed_drag_bar, bg="#1F3A8A")
+        self.speed_reset_part = tk.Frame(self.speed_drag_bar,
+                                         bg=self.ACCENT_DARK)
         self.speed_reset_part.pack(side="right", fill="both", expand=True)
         tk.Label(self.speed_reset_part, text="重置",
-                 bg="#1F3A8A", fg="#6FA3FF",
+                 bg=self.ACCENT_DARK, fg=self.ACCENT_COLOR,
                  font=self.app.button_font_sm).pack(expand=True)
 
     def _build_pitch(self, parent: tk.Frame) -> None:
@@ -393,9 +407,10 @@ class OperationPanel:
                  bg=self.BG_COLOR, fg=self.ACCENT_COLOR,
                  font=self.app.button_font).pack(side="left")
 
-        self.pitch_reset = tk.Frame(pitch_frame, bg="#1F3A8A",
+        self.pitch_reset = tk.Frame(pitch_frame, bg=self.ACCENT_DARK,
                                     height=self._px(36))
-        tk.Label(self.pitch_reset, text="重置", bg="#1F3A8A", fg="#6FA3FF",
+        tk.Label(self.pitch_reset, text="重置", bg=self.ACCENT_DARK,
+                 fg=self.ACCENT_COLOR,
                  font=self.app.button_font_sm).pack(expand=True)
 
         pitch_row = tk.Frame(pitch_frame, bg=self.BG_COLOR)
@@ -458,9 +473,10 @@ class OperationPanel:
             relief="flat", bd=0, highlightthickness=0, padx=6, pady=0)
         self.adv_reset_btn.pack(side="right")
 
-        self.adv_reset = tk.Frame(adv_frame, bg="#1F3A8A",
+        self.adv_reset = tk.Frame(adv_frame, bg=self.ACCENT_DARK,
                                   height=self._px(36))
-        tk.Label(self.adv_reset, text="重置", bg="#1F3A8A", fg="#6FA3FF",
+        tk.Label(self.adv_reset, text="重置", bg=self.ACCENT_DARK,
+                 fg=self.ACCENT_COLOR,
                  font=self.app.button_font_sm).pack(expand=True)
 
         (self.balance_var, self.balance_scale,
@@ -596,15 +612,17 @@ class OperationPanel:
             relief="flat", padx=6, pady=2)
         self.lyric_edit_btn.pack(side="right")
 
-        self.lyric_opt_reset = tk.Frame(lyr_frame, bg="#1F3A8A",
+        self.lyric_opt_reset = tk.Frame(lyr_frame, bg=self.ACCENT_DARK,
                                         height=self._px(36))
         # 左半「重置」/ 右半「应用」（绿色，V1.12.15）：松手落在哪一半就执行哪个
         self.lyric_opt_reset_left = tk.Label(
-            self.lyric_opt_reset, text="重置", bg="#1F3A8A", fg="#6FA3FF",
+            self.lyric_opt_reset, text="重置", bg=self.ACCENT_DARK,
+            fg=self.ACCENT_COLOR,
             font=self.app.button_font_sm)
         self.lyric_opt_reset_left.pack(side="left", fill="both", expand=True)
         self.lyric_opt_apply = tk.Label(
-            self.lyric_opt_reset, text="应用", bg="#2E7D32", fg="#C8F0C8",
+            self.lyric_opt_reset, text="应用", bg=self.SUCCESS_BG,
+            fg=self.SUCCESS_FG,
             font=self.app.button_font_sm)
         self.lyric_opt_apply.pack(side="left", fill="both", expand=True)
 
@@ -808,8 +826,44 @@ class OperationPanel:
             relief="flat", padx=6, pady=2)
         self.console_btn.pack(side="right")
 
+        # 主题（V1.15.3；V1.15.4 改为 _internal/theme/*.json 可编辑）：重启后生效
+        row = tk.Frame(other_frame, bg=self.BG_COLOR)
+        self._other_theme_row = row
+        tk.Label(row, text="主题", bg=self.BG_COLOR, fg=self.FG_COLOR,
+                 font=self.app.list_font, anchor="w",
+                 width=8).pack(side="left")
+        self.theme_var = tk.StringVar(
+            value=theme.label(getattr(self.app, "theme_name", theme.CURRENT)))
+        self.theme_box = ttk.Combobox(
+            row, textvariable=self.theme_var, state="readonly",
+            values=[theme.LABELS[k] for k in theme.names()], width=10,
+            style="LRC.TCombobox", font=self.app.button_font_sm)
+        self.theme_box.pack(side="right")
+        self.theme_box.bind("<<ComboboxSelected>>", self._on_theme_selected)
+        # 打开主题目录（V1.15.4）：方便用户增删改 json
+        self.theme_dir_btn = tk.Button(
+            row, text="打开目录",
+            command=self.app._open_theme_dir,
+            bg=self.SUBTLE_COLOR, fg=self.FG_COLOR,
+            font=self.app.button_font_sm,
+            activebackground=self.ACCENT_COLOR,
+            activeforeground=self.BG_COLOR,
+            relief="flat", padx=6, pady=2)
+        self.theme_dir_btn.pack(side="right", padx=(0, 6))
+
         self.sync_other_rows()
         self.refresh_other_buttons()
+
+    def _on_theme_selected(self, _event: tk.Event | None = None) -> None:
+        """下拉选择主题（V1.15.3：只写配置，重启后生效）。"""
+        self.app._set_theme(theme.key_of(self.theme_var.get()))
+
+    def set_theme_display(self, name: str) -> None:
+        """外部（启动恢复 / 重置默认）同步主题下拉显示（V1.15.3）。"""
+        try:
+            self.theme_var.set(theme.label(name))
+        except (AttributeError, tk.TclError):
+            pass
 
     def _on_engine_selected(self, _event: tk.Event | None = None) -> None:
         """下拉选择翻译引擎（V1.14.0）。"""
@@ -866,6 +920,7 @@ class OperationPanel:
             (getattr(self, "_other_dev_row", None), True),
             (getattr(self, "_other_ipc_row", None), dev),
             (getattr(self, "_other_console_row", None), dev),
+            (getattr(self, "_other_theme_row", None), True),
         )
         for row, _ in order:
             if row is None:
@@ -930,9 +985,9 @@ class OperationPanel:
         self.reset_btn = tk.Button(
             wrap, text="重置应用",
             command=self.app._toggle_reset,
-            bg=self.BG_COLOR, fg="#FF9A9A",
+            bg=self.BG_COLOR, fg=self.DANGER_FG,
             font=self.app.button_font_sm,
-            activebackground="#6B1010", activeforeground="#FF5555",
+            activebackground=self.DANGER_BG, activeforeground=self.DANGER_FG,
             relief="flat", bd=0, highlightthickness=0, padx=10, pady=2)
         self.reset_btn.pack(anchor="center")
 
@@ -1039,7 +1094,7 @@ class OperationPanel:
             self.vol_preview.config(text=f"{vol}%", fg=self.FG_COLOR)
         else:
             eff = int(round(vol * gain))
-            self.vol_preview.config(text=f"{eff}%", fg="#FFD54F")
+            self.vol_preview.config(text=f"{eff}%", fg=self.WARN_FG)
 
     # ==================================================================
     # 音高（移调）交互
@@ -1498,7 +1553,7 @@ class OperationPanel:
                     state="normal" if usable else "disabled",
                     bg=self.ACCENT_COLOR if active else self.SUBTLE_COLOR,
                     fg=self.BG_COLOR if active else self.FG_COLOR,
-                    disabledforeground="#666C74")
+                    disabledforeground=self.DISABLED_FG)
             except tk.TclError:
                 pass
 
@@ -1518,7 +1573,7 @@ class OperationPanel:
         """设置模式按钮组可用状态（歌词编辑器锁定期间置灰不可点）。"""
         for btn in self.mode_btns.values():
             try:
-                btn.config(state=state, disabledforeground="#666C74")
+                btn.config(state=state, disabledforeground=self.DISABLED_FG)
             except tk.TclError:
                 pass
 

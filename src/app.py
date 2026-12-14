@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, font as tkfont
 
 import config_store
+import theme
 import tran
 import utils
 from operation_panel import OperationPanel
@@ -38,11 +39,32 @@ from select_file import FileSelector
 # 全局常量
 # ===========================================================================
 
-BG_COLOR = "#23272E"
-FG_COLOR = "#C8C8C8"
-ACCENT_COLOR = "#6FA3FF"
-SUBTLE_COLOR = "#3A3F46"
-TRANSLATION_COLOR = "#9AA0A6"   # 翻译行文字色（V1.11.0：略暗于主歌词）
+# 配色统一由 theme.py 提供（V1.15.3）：这些名字在本模块**导入时**从 theme 取，
+# 因此 main.py 必须先 theme.apply(配置里的主题) 再导入本模块（换主题需重启）。
+from theme import (                # noqa: E402  （配色常量集中在 theme.py）
+    ACCENT_COLOR,
+    ACCENT_DARK,
+    BG_COLOR,
+    DANGER_BG,
+    DANGER_FG,
+    DIALOG_ERROR_BG,
+    DIALOG_ERROR_FG,
+    DIALOG_INFO_BG,
+    DIALOG_SUCCESS_BG,
+    DIALOG_SUCCESS_FG,
+    DIALOG_WARNING_BG,
+    DIALOG_WARNING_FG,
+    DISABLED_FG,
+    ENTRY_BG,
+    FG_COLOR,
+    FOOTER_FG,
+    MISSING_FG,
+    SUBTLE_COLOR,
+    SUCCESS_BG,
+    SUCCESS_FG,
+    TRANSLATION_COLOR,
+)
+
 TRANSLATION_PREFIX = "译："      # 旧版主界面翻译行前缀（V1.11.2；V1.12.12 起已不使用，保留以备回退）
 BUTTON_WIDTH = 10
 TICK_INTERVAL_MS = 10
@@ -57,19 +79,20 @@ HINT_REPEAT_COUNT = 5            # 窗口内第 5 次弹窗
 STATUS_FLASH_WHITE_MS = 70       # 白闪持续
 STATUS_FLASH_FADE_MS = 450       # 淡出总时长
 STATUS_FLASH_STEP_MS = 24        # 淡出帧间隔
+STATUS_FLASH_WHITE_COLOR = "#FFFFFF"   # 闪白色（与主题无关）
 
 # 语音转写子进程轮询间隔（V1.14.7）：兼做「已用时长」刷新节拍
 SUBTITLE_POLL_MS = 100
 SUBTITLE_TICK_SEC = 1.0          # 「已用 x 秒」刷新间隔
 
-# 全窗口弹窗配色（V1.12.16）：kind → (遮罩背景, 强调色)
+# 全窗口弹窗配色（V1.12.16；V1.15.3 起随主题变化）：kind → (遮罩背景, 强调色)
 DIALOG_KINDS = {
-    "info":     ("#242B33", ACCENT_COLOR),
-    "question": ("#242B33", ACCENT_COLOR),
-    "success":  ("#1E2F26", "#4CAF50"),
-    "warning":  ("#332C1C", "#FFD54F"),
-    "error":    ("#331F1F", "#FF5555"),
-    "danger":   ("#331F1F", "#FF5555"),
+    "info":     (DIALOG_INFO_BG, ACCENT_COLOR),
+    "question": (DIALOG_INFO_BG, ACCENT_COLOR),
+    "success":  (DIALOG_SUCCESS_BG, DIALOG_SUCCESS_FG),
+    "warning":  (DIALOG_WARNING_BG, DIALOG_WARNING_FG),
+    "error":    (DIALOG_ERROR_BG, DIALOG_ERROR_FG),
+    "danger":   (DIALOG_ERROR_BG, DIALOG_ERROR_FG),
 }
 
 PLAY_MODES = [
@@ -87,9 +110,6 @@ LYRIC_ANCHOR_FRAC = {
 }
 
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".ogg", ".flac"}
-
-# 不可用曲目在列表中的置灰色（V1.15.2）
-MISSING_FG = "#6A7078"
 
 
 # ===========================================================================
@@ -207,6 +227,9 @@ class LrcPlayerApp:
         self._subtitle_cache: dict[str, list] = {}   # 路径 → 转写结果（本次运行内）
         self.auto_translate_enabled = False    # 歌词自动翻译（持久化）
         self.translate_engine = tran.DEFAULT_ENGINE   # bing / bilibili
+        # 主题（V1.15.3）：实际生效的是启动时 theme.apply() 的那套，
+        # 这里的值仅用于记住用户选择并回显到下拉框（换主题需重启）。
+        self.theme_name = theme.CURRENT
         self.auto_subtitle_enabled = False     # 自动字幕（持久化；接口未接入）
         self.dev_options_enabled = False       # 开发者选项（**不持久化**）
         self._trans_gen = 0                    # 自动翻译世代（切歌/关闭即失效）
@@ -364,6 +387,13 @@ class LrcPlayerApp:
         if utils.FONT_LOAD_WARNING:
             self.root.after(
                 400, lambda: self.show_dialog("内置字体", utils.FONT_LOAD_WARNING,
+                                              kind="warning"))
+
+        # 主题加载失败提示（V1.15.4）：配置的主题缺少字段/文件不存在时，
+        # 启动时已回退内置「星夜蓝」，等主窗口显示后再告知用户
+        if theme.CONFIG_ERROR:
+            self.root.after(
+                600, lambda: self.show_dialog("主题加载失败", theme.CONFIG_ERROR,
                                               kind="warning"))
 
     def handle_external_file(self, path: str) -> None:
@@ -614,11 +644,11 @@ class LrcPlayerApp:
         self._build_button_rows(left_col)
 
         # 拖拽取消条（初始隐藏，拖动进度条时显示）
-        self._cancel_frame = tk.Frame(left_col, bg="#6B1010",
+        self._cancel_frame = tk.Frame(left_col, bg=DANGER_BG,
                                       height=self._px(40))
         self._cancel_label = tk.Label(
             self._cancel_frame, text="拖动到此处以取消",
-            bg="#6B1010", fg="#FF5555", font=self.title_font)
+            bg=DANGER_BG, fg=DANGER_FG, font=self.title_font)
         self._cancel_label.pack(expand=True)
 
         self._build_progress_bar(left_col)
@@ -801,7 +831,7 @@ class LrcPlayerApp:
             self._smallscr_var = tk.StringVar(
                 value=f"小屏 {self.screen_w}x{self.screen_h}")
             small_lbl = tk.Label(small_frame, textvariable=self._smallscr_var,
-                                 bg=SUBTLE_COLOR, fg="#FFD54F",
+                                 bg=SUBTLE_COLOR, fg=DIALOG_WARNING_FG,
                                  font=status_font, anchor="e", padx=6)
             small_lbl.pack(fill="both", expand=True)
 
@@ -1063,7 +1093,7 @@ class LrcPlayerApp:
 
         # 点击时间标签 → 就地变输入框（V1.13.6，只编辑当前时间）
         self.time_entry = tk.Entry(
-            self.time_box, bg="#2B2F37", fg=FG_COLOR, font=self.info_font,
+            self.time_box, bg=ENTRY_BG, fg=FG_COLOR, font=self.info_font,
             insertbackground=FG_COLOR, relief="flat", highlightthickness=1,
             highlightbackground=SUBTLE_COLOR, highlightcolor=ACCENT_COLOR,
             justify="right")
@@ -1321,8 +1351,8 @@ class LrcPlayerApp:
         self.song_list.bind("<Leave>", self._on_song_leave)
         self._song_del_btn = tk.Button(
             list_inner, text="×", command=self._remove_hover_song,
-            bg=SUBTLE_COLOR, fg="#FF7777",
-            activebackground="#6B1010", activeforeground="#FF5555",
+            bg=SUBTLE_COLOR, fg=DANGER_FG,
+            activebackground=DANGER_BG, activeforeground=DANGER_FG,
             relief="flat", bd=0, padx=0, pady=0, font=self.list_font)
         self._song_del_btn.place_forget()
         self._song_del_btn.bind("<Enter>", self._on_song_del_enter)
@@ -1424,8 +1454,8 @@ class LrcPlayerApp:
         # 悬浮「×」删除按钮：作为 parent 子控件，按 Listbox 行坐标 place
         self._folder_del_btn = tk.Button(
             parent, text="×", command=self._remove_hover_folder,
-            bg=SUBTLE_COLOR, fg="#FF7777",
-            activebackground="#6B1010", activeforeground="#FF5555",
+            bg=SUBTLE_COLOR, fg=DANGER_FG,
+            activebackground=DANGER_BG, activeforeground=DANGER_FG,
             relief="flat", bd=0, padx=0, pady=0, font=self.list_font)
         self._folder_del_btn.place_forget()
         self._folder_del_btn.bind("<Enter>", self._on_folder_del_enter)
@@ -2121,6 +2151,57 @@ class LrcPlayerApp:
                                  else tran.DEFAULT_ENGINE)
         self._sync_other_ui()
         self._schedule_config_save()
+
+    def _set_theme(self, name: str) -> None:
+        """选择主题（V1.15.3）：只写配置，**重启后生效**。
+
+        配色在模块导入时就被各 UI 模块捕获成常量，运行时无法安全地逐控件换色
+        （约 430 处 `bg=`/`fg=`），因此按约定弹窗提示重启，不立即应用。
+
+        V1.15.4：主题改为 `_internal/theme/*.json`，若所选主题**字段缺失/非法**
+        则弹窗列出缺失内容并**拒绝保存**（下拉显示回退到当前主题）。
+        """
+        key = theme.resolve(name)
+        missing = theme.missing_fields(key)
+        if missing:
+            try:
+                self.op.set_theme_display(self.theme_name)
+            except Exception:
+                pass
+            self.show_dialog(
+                "主题文件不完整",
+                f"主题「{theme.label(key)}」缺少或包含无效字段：\n"
+                + theme.format_fields(missing)
+                + f"\n\n请修正 {os.path.join(theme.theme_dir(), key + '.json')}"
+                " 后重启播放器。",
+                kind="error")
+            return
+        if key == self.theme_name:
+            return
+        self.theme_name = key
+        try:
+            self.op.set_theme_display(key)
+        except Exception:
+            pass
+        self._schedule_config_save()
+        self.show_dialog(
+            "更改主题",
+            f"已选择主题「{theme.label(key)}」。\n"
+            "配色在程序启动时加载，请重启播放器后生效。",
+            kind="info")
+
+    def _open_theme_dir(self) -> None:
+        """在文件管理器中打开主题目录（V1.15.4）。"""
+        path = theme.ensure_theme_dir()
+        try:
+            if hasattr(os, "startfile"):
+                os.startfile(path)          # type: ignore[attr-defined]
+            else:
+                import subprocess
+                subprocess.Popen(["xdg-open", path])
+        except Exception as exc:
+            self.show_dialog("打开主题目录", f"无法打开：{path}\n{exc}",
+                             kind="error")
 
     def _set_translate_parallel(self, n: int) -> None:
         """设置翻译并行度（1~10，默认 7；V1.14.3）。"""
@@ -3140,7 +3221,7 @@ class LrcPlayerApp:
             self._refresh_il_buttons()
             return
         self._clear_confirm_active = True
-        self._btn_c.config(text="确定？再点", fg="#FF4444",
+        self._btn_c.config(text="确定？再点", fg=DANGER_FG,
                           font=self.button_font, width=7,
                           command=self._il_clear_confirm)
         self._clear_confirm_timer = self.root.after(
@@ -4368,7 +4449,7 @@ class LrcPlayerApp:
                 btn = shell.get("primary")
                 if btn is not None:
                     try:
-                        btn.config(text="确定？再点一次", fg="#7A1010")
+                        btn.config(text="确定？再点一次", fg=DANGER_FG)
                     except tk.TclError:
                         pass
                 self.root.after(3000, _rearm)
@@ -4676,7 +4757,7 @@ class LrcPlayerApp:
                 pass
             self._status_flash_id = None
         # 阶段 1：白闪（极短，文字转深色保证可读）
-        self._set_prog_bg("#FFFFFF", BG_COLOR)
+        self._set_prog_bg(STATUS_FLASH_WHITE_COLOR, BG_COLOR)
         self._status_flash_id = self.root.after(
             STATUS_FLASH_WHITE_MS,
             lambda: self._flash_status_accent(accent))
@@ -4950,6 +5031,8 @@ class LrcPlayerApp:
             "translate_engine": self.translate_engine,
             "auto_subtitle": bool(self.auto_subtitle_enabled),
             "translate_parallel": int(self.translate_parallel),
+            # 主题（V1.15.3：重启后生效）
+            "theme": self.theme_name,
         }
 
     def _collect_persist(self) -> dict:
@@ -4997,6 +5080,18 @@ class LrcPlayerApp:
 
     def _apply_config_values(self, cfg: dict) -> None:
         """把配置数值应用到引擎与 UI 控件（启动恢复 / 重置默认共用，不触发保存）。"""
+        # 主题只记录选择并回显（真正生效需重启，V1.15.3）
+        # V1.15.4：字段不完整/不存在的主题启动时已回退内置默认，这里也保持一致，
+        # 避免下拉显示一个实际并未生效的主题。
+        key = theme.resolve(cfg.get("theme") or theme.CURRENT)
+        if theme.missing_fields(key):
+            key = theme.CURRENT
+        self.theme_name = key
+        try:
+            self.op.set_theme_display(self.theme_name)
+        except Exception:
+            pass
+
         try:
             v = float(cfg.get("speed", 1.0))
             v = max(0.1, min(3.0, v))

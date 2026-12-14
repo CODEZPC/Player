@@ -25,6 +25,7 @@ python -m nuitka ^
   --assume-yes-for-downloads ^
   --include-data-files=.\_internal\MP.ico=_internal/MP.ico ^
   --include-data-files=".\_internal\fonts\JC-600W.ttf=_internal/fonts/JC-600W.ttf" ^
+  --include-data-files=.\_internal\theme\*.json=_internal/theme/ ^
   --windows-icon-from-ico=.\_internal\MP.ico ^
   --output-dir=dist ^
   --remove-output ^

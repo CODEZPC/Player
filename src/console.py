@@ -84,7 +84,8 @@ class PlayerConsole:
         self._print("")
 
     def _build_ui(self) -> None:
-        from app import BG_COLOR, FG_COLOR, ACCENT_COLOR, SUBTLE_COLOR
+        from app import (ACCENT_COLOR, BG_COLOR, ENTRY_BG, FG_COLOR,
+                         SUBTLE_COLOR)
 
         win = tk.Toplevel(self.app.root)
         self.win = win
@@ -116,7 +117,7 @@ class PlayerConsole:
         in_frame.pack(fill="x", padx=8, pady=(0, 8))
 
         self.entry = tk.Entry(
-            in_frame, bg="#2B2F37", fg=FG_COLOR, font=font,
+            in_frame, bg=ENTRY_BG, fg=FG_COLOR, font=font,
             insertbackground=FG_COLOR, relief="flat", highlightthickness=1,
             highlightbackground=SUBTLE_COLOR, highlightcolor=ACCENT_COLOR)
         self.entry.pack(side="left", fill="x", expand=True)

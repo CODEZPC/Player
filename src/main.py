@@ -21,9 +21,23 @@ import time
 import tkinter as tk
 
 import ipc
+import theme
 import utils
 from utils import APP_NAME, APP_VERSION
-from splash import SplashWindow
+
+
+def _apply_theme_from_config() -> str:
+    """读取配置里的主题并应用（V1.15.3）。
+
+    **必须在 `import splash` / `import app` 之前调用**：各 UI 模块在导入时
+    就通过 `from theme import BG_COLOR, ...` 把颜色捕获成自己的模块级常量。
+    """
+    try:
+        import config_store
+        config = config_store.load().get("config") or {}
+        return theme.apply(config.get("theme") or theme.DEFAULT_THEME)
+    except Exception:
+        return theme.apply(theme.DEFAULT_THEME)
 
 
 def _preload_imports(done: threading.Event) -> None:
@@ -56,6 +70,9 @@ def main() -> None:
     utils.suppress_child_console_windows()
     initial_file = sys.argv[1] if len(sys.argv) > 1 else None
 
+    # 主题必须在导入 splash / app 之前应用（V1.15.3：颜色在模块导入时被捕获）
+    _apply_theme_from_config()
+
     # 0. 最早期单实例互斥：绑定 IPC 端口（毫秒级；一旦成功，端口即被占用，
     #    此后用户如何快速重复点击都不会再出现多重启动）
     ipc_server = ipc.create_server()
@@ -77,6 +94,7 @@ def main() -> None:
     # 内置字体（V1.13.1）：必须在创建启动画面/任何 Font 之前加载，
     # 否则首帧会回退到系统字体（私有字体仅本进程可见，无需安装）
     utils.load_bundled_fonts()
+    from splash import SplashWindow      # 延迟导入（V1.15.3：需先应用主题）
     splash = SplashWindow(root, APP_VERSION, APP_NAME)
     root.update()
 

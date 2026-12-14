@@ -40,8 +40,8 @@ class FileSelector:
     """「打开…」流程：窗口内全屏 Frame 浏览器 + 结果落地。"""
 
     def __init__(self, app: "LrcPlayerApp") -> None:
-        from app import (ACCENT_COLOR, AUDIO_EXTENSIONS, BG_COLOR, FG_COLOR,
-                         SUBTLE_COLOR)
+        from app import (ACCENT_COLOR, AUDIO_EXTENSIONS, BG_COLOR, DANGER_FG,
+                         ENTRY_BG, FG_COLOR, SUBTLE_COLOR, TRANSLATION_COLOR)
 
         self.app = app
         self.root = app.root
@@ -51,6 +51,9 @@ class FileSelector:
         self.FG_COLOR = FG_COLOR
         self.ACCENT_COLOR = ACCENT_COLOR
         self.SUBTLE_COLOR = SUBTLE_COLOR
+        self.ENTRY_BG = ENTRY_BG
+        self.DANGER_FG = DANGER_FG
+        self.TIP_FG = TRANSLATION_COLOR
 
     # ==================================================================
     # 入口
@@ -196,7 +199,7 @@ class FileSelector:
 
         path_var = tk.StringVar(value="")
         path_entry = tk.Entry(
-            path_bar, textvariable=path_var, bg="#2B2F37", fg=self.FG_COLOR,
+            path_bar, textvariable=path_var, bg=self.ENTRY_BG, fg=self.FG_COLOR,
             insertbackground=self.FG_COLOR, font=app.info_font,
             relief="flat", highlightthickness=1,
             highlightbackground=self.SUBTLE_COLOR,
@@ -206,14 +209,14 @@ class FileSelector:
 
         msg_var = tk.StringVar(value="")
         msg_lbl = tk.Label(overlay, textvariable=msg_var, bg=self.BG_COLOR,
-                           fg="#FF7777", font=app.button_font_sm, anchor="w")
+                           fg=self.TIP_FG, font=app.button_font_sm, anchor="w")
         msg_lbl.pack(fill="x", padx=px(18))
 
         # ---------- 提示 ----------
         tk.Label(
             overlay,
             text="Ctrl 点选多个 / Shift 连选；双击文件夹进入、双击音频直接打开；可混选",
-            bg=self.BG_COLOR, fg="#9AA0A6", font=app.button_font_sm,
+            bg=self.BG_COLOR, fg=self.TIP_FG, font=app.button_font_sm,
             anchor="w").pack(fill="x", padx=px(18), pady=(px(2), 0))
 
         # ---------- 列表 ----------
@@ -443,7 +446,7 @@ class FileSelector:
         tk.Button(head, text="×", command=lambda: _close(False),
                   bg=self.BG_COLOR, fg=self.FG_COLOR,
                   activebackground=self.SUBTLE_COLOR,
-                  activeforeground="#FF5555", relief="flat", bd=0,
+                  activeforeground=self.DANGER_FG, relief="flat", bd=0,
                   padx=px(8), pady=0,
                   font=app.button_font).pack(side="right")
 

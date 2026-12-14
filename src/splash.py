@@ -14,15 +14,18 @@
 import tkinter as tk
 from tkinter import ttk, font as tkfont
 
+import theme
+from theme import ACCENT_COLOR, BG_COLOR, FG_COLOR, SUBTLE_COLOR
+from theme import TRANSLATION_COLOR
 from utils import APP_NAME, resource_path
 
 
-# ---- 主题常量：与 app.py 顶部保持一致，调整主题时请同步修改两处 ----
-SPLASH_BG = "#23272E"
-SPLASH_FG = "#C8C8C8"
-SPLASH_ACCENT = "#6FA3FF"
-SPLASH_SUBTLE = "#3A3F46"
-SPLASH_MUTED = "#9AA0A6"
+# ---- 主题常量（V1.15.3：统一取自 theme.py，不再单独硬编码） ----
+SPLASH_BG = BG_COLOR
+SPLASH_FG = FG_COLOR
+SPLASH_ACCENT = ACCENT_COLOR
+SPLASH_SUBTLE = SUBTLE_COLOR
+SPLASH_MUTED = TRANSLATION_COLOR
 
 
 class SplashWindow(tk.Toplevel):

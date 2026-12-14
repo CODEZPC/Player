@@ -38,6 +38,8 @@ a = Analysis(
     datas=[
         ('../_internal/MP.ico', '.'),
         ('../_internal/fonts/JC-600W.ttf', 'fonts'),
+        # V1.15.4：可编辑主题目录 → dist/main/_internal/theme/*.json
+        ('../_internal/theme', 'theme'),
     ],
     hiddenimports=[
         'audio_to_text',   # app 内动态 import（组件客户端）
