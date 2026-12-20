@@ -15,6 +15,7 @@
 ```json
 {
   "name": "浅色",
+  "description": "一句描述（可选，可用 \\n 换行，V1.15.9）",
   "bg": "#F2F4F7",
   "fg": "#23272E",
   "accent": "#2F6FE0",
@@ -37,6 +38,8 @@ import os
 
 DEFAULT_THEME = "dark"
 BUILTIN_NAME = "星夜蓝"
+# 内置主题的描述（V1.15.9：主题选择界面的预览侧左下显示）
+BUILTIN_DESCRIPTION = "不熄的星辉·星夜蓝\n「启自夜幕，映于星海」"
 
 # json 里必须提供的颜色字段（顺序即缺失提示里的顺序）
 FIELDS: tuple[str, ...] = (
@@ -74,6 +77,7 @@ BUILTIN_PALETTE: dict[str, str] = {
 
 PALETTES: dict[str, dict[str, str]] = {}   # key → 完整可用的调色板
 LABELS: dict[str, str] = {}                # key → 显示名
+DESCRIPTIONS: dict[str, str] = {}          # key → 主题描述（V1.15.9，可选）
 ORDER: list[str] = []                      # 下拉框顺序（内置在最前）
 INCOMPLETE: dict[str, list[str]] = {}      # key → 缺失或无效的字段
 LOAD_ERRORS: list[str] = []                # 扫描时被跳过的文件及原因
@@ -164,6 +168,7 @@ def scan() -> None:
     global LOAD_ERRORS
     PALETTES.clear()
     LABELS.clear()
+    DESCRIPTIONS.clear()
     INCOMPLETE.clear()
     ORDER.clear()
     LOAD_ERRORS = []
@@ -171,6 +176,7 @@ def scan() -> None:
     # 内置默认主题永远第一
     PALETTES[DEFAULT_THEME] = dict(BUILTIN_PALETTE)
     LABELS[DEFAULT_THEME] = BUILTIN_NAME
+    DESCRIPTIONS[DEFAULT_THEME] = BUILTIN_DESCRIPTION
     ORDER.append(DEFAULT_THEME)
 
     folder = ensure_theme_dir()
@@ -195,6 +201,10 @@ def scan() -> None:
 
         LABELS[key] = str(data["name"]).strip()
         ORDER.append(key)
+        # 主题描述（V1.15.9）：可选字段，非字符串/空 → 视为无描述（不参与完整性校验）
+        desc = data.get("description")
+        if isinstance(desc, str) and desc.strip():
+            DESCRIPTIONS[key] = desc.strip()
 
         missing: list[str] = []
         palette: dict[str, str] = {}
@@ -246,6 +256,11 @@ def missing_fields(name: object) -> list[str]:
 def label(name: object) -> str:
     """主题展示名（未知则回退内置默认主题）。"""
     return LABELS.get(str(name), LABELS[DEFAULT_THEME])
+
+
+def description(name: object) -> str:
+    """主题描述（`description` 字段；没有则返回空串，V1.15.9）。"""
+    return DESCRIPTIONS.get(str(name), "")
 
 
 def format_fields(fields: object) -> str:

@@ -201,11 +201,37 @@ class ThemePicker:
 
             slide_out(root, overlay, on_done=_after_close)
 
+        # ---------- 预览：左下角主题描述（V1.15.9） ----------
+        def _bind_wrap(container: tk.Misc, label: tk.Label, reserve: int) -> None:
+            """让 label 的换行宽度随容器宽度变化（V1.15.9）。"""
+            def _on_cfg(event, lbl=label):
+                try:
+                    new = max(px(120), int(event.width) - reserve)
+                    if int(float(lbl.cget("wraplength") or 0)) != new:
+                        lbl.config(wraplength=new)
+                except (tk.TclError, ValueError):
+                    pass
+
+            container.bind("<Configure>", _on_cfg, add="+")
+
+        def _add_description(box: tk.Frame, key: str, fg: str) -> None:
+            """在预览框内部左下角显示主题描述（无描述 → 不显示也不占位）。"""
+            desc = theme.description(key)
+            if not desc:
+                return
+            lbl = tk.Label(box, text=desc, bg=box.cget("bg"), fg=fg,
+                           font=app.button_font_sm, justify="left",
+                           anchor="w")
+            # 先 pack(side="bottom") 预留底部空间 → 其余内容从顶部排下来
+            lbl.pack(side="bottom", anchor="w", pady=(px(12), 0))
+            _bind_wrap(box, lbl, px(14) * 2)
+
         # ---------- 预览：不可用主题（显示缺失字段） ----------
         def build_missing(pv: tk.Frame, key: str, missing: list[str]) -> None:
             pv.configure(bg=self.BG_COLOR, highlightbackground=self.DANGER_FG)
             box = tk.Frame(pv, bg=self.BG_COLOR, padx=px(14), pady=px(12))
             box.pack(fill="both", expand=True)
+            _add_description(box, key, self.TIP_FG)
             tk.Label(box, text=f"主题「{theme.label(key)}」不可用",
                      bg=self.BG_COLOR, fg=self.DANGER_FG,
                      font=app.title_font, anchor="w").pack(fill="x")
@@ -226,6 +252,7 @@ class ThemePicker:
             pv.configure(bg=pal["bg"], highlightbackground=pal["subtle"])
             box = tk.Frame(pv, bg=pal["bg"], padx=px(14), pady=px(12))
             box.pack(fill="both", expand=True)
+            _add_description(box, key, pal["translation"])   # 左下角描述（V1.15.9）
 
             tk.Label(box, text=f"示例界面 · {theme.label(key)}", bg=pal["bg"],
                      fg=pal["translation"], font=app.button_font_sm,
