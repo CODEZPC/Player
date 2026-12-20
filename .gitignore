@@ -7,3 +7,5 @@ web
 _internal/config
 dist/main/_internal/config
 dist/main/_internal/extensions
+dist/main/_internal/theme
+_internal/theme
