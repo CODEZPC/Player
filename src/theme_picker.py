@@ -36,12 +36,38 @@ import json
 import os
 import shutil
 import tkinter as tk
-from tkinter import ttk
+from tkinter import colorchooser, ttk
 from typing import TYPE_CHECKING
 
 import theme
+import utils
 from select_file import FileSelector
 from utils import slide_in, slide_out
+
+# 主题编辑项的中文名（V1.15.11，顺序同 theme.FIELDS）
+FIELD_LABELS: dict[str, str] = {
+    "bg": "背景",
+    "fg": "正文文字",
+    "accent": "强调色",
+    "subtle": "次要底色",
+    "translation": "翻译文字",
+    "missing": "缺失文字",
+    "entry_bg": "输入框底色",
+    "accent_dark": "强调色·深",
+    "danger_bg": "危险底色",
+    "danger_fg": "危险文字",
+    "success_bg": "成功底色",
+    "success_fg": "成功文字",
+    "disabled_fg": "置灰文字",
+    "footer_fg": "底部信息",
+    "dialog_info_bg": "信息弹窗底色",
+    "dialog_success_bg": "成功弹窗底色",
+    "dialog_success_fg": "成功弹窗文字",
+    "dialog_warning_bg": "警告弹窗底色",
+    "dialog_warning_fg": "警告弹窗文字",
+    "dialog_error_bg": "错误弹窗底色",
+    "dialog_error_fg": "错误弹窗文字",
+}
 
 if TYPE_CHECKING:                    # 仅类型检查，运行时零开销
     from app import LrcPlayerApp
@@ -112,6 +138,8 @@ class ThemePicker:
         app = self.app
         root = self.root
         px = app._px
+        if getattr(app, "_closing", False):
+            return None                  # 正在关窗（V1.15.12）
         theme.scan()
 
         result: dict = {"key": None}
@@ -139,13 +167,36 @@ class ThemePicker:
         left = tk.Frame(body, bg=self.BG_COLOR)
         left.pack(side="left", fill="y")
 
-        lb = tk.Listbox(
-            left, bg=self.BG_COLOR, fg=self.FG_COLOR, font=app.list_font,
-            width=18, height=12,
-            selectbackground=self.ACCENT_COLOR, selectforeground=self.BG_COLOR,
-            highlightthickness=0, relief="flat", activestyle="none",
-            exportselection=False)
+        # 主题树（V1.15.10：tk.Listbox → ttk.Treeview，子文件夹可展开/折叠）
+        # 样式：无边框/无表头（show="tree"）、深色底与主题同色，选中高亮 = ACCENT
+        _style = "LRC.Theme.Treeview"
+        try:
+            _sty = ttk.Style()
+            _sty.configure(
+                _style, background=self.BG_COLOR,
+                fieldbackground=self.BG_COLOR, foreground=self.FG_COLOR,
+                font=app.list_font,
+                rowheight=app.list_font.metrics("linespace") + px(6),
+                borderwidth=0, relief="flat",
+                bordercolor=self.BG_COLOR, lightcolor=self.BG_COLOR,
+                darkcolor=self.BG_COLOR)
+            _sty.map(_style,
+                     background=[("selected", self.ACCENT_COLOR)],
+                     foreground=[("selected", self.BG_COLOR)])
+        except tk.TclError:
+            pass
+        lb = ttk.Treeview(
+            left, columns=(), show="tree", style=_style, height=12,
+            selectmode="browse")
+        try:
+            _char_w = max(7, app.list_font.measure("0"))
+        except Exception:
+            _char_w = 10
+        # 左侧列表加宽 1 倍（V1.15.10：原 Listbox width=18 字符 → 36 字符）
+        lb.column("#0", width=_char_w * 36, stretch=True)
         lb.pack(side="top", fill="both", expand=True)
+        # iid → ("folder", 相对路径) / ("theme", 主题 key)
+        nodes: dict[str, tuple[str, str]] = {}
 
         right = tk.Frame(body, bg=self.BG_COLOR)
         right.pack(side="left", fill="both", expand=True, padx=(px(14), 0))
@@ -214,9 +265,8 @@ class ThemePicker:
 
             container.bind("<Configure>", _on_cfg, add="+")
 
-        def _add_description(box: tk.Frame, key: str, fg: str) -> None:
+        def _add_description(box: tk.Frame, desc: str, fg: str) -> None:
             """在预览框内部左下角显示主题描述（无描述 → 不显示也不占位）。"""
-            desc = theme.description(key)
             if not desc:
                 return
             lbl = tk.Label(box, text=desc, bg=box.cget("bg"), fg=fg,
@@ -231,7 +281,7 @@ class ThemePicker:
             pv.configure(bg=self.BG_COLOR, highlightbackground=self.DANGER_FG)
             box = tk.Frame(pv, bg=self.BG_COLOR, padx=px(14), pady=px(12))
             box.pack(fill="both", expand=True)
-            _add_description(box, key, self.TIP_FG)
+            _add_description(box, theme.description(key), self.TIP_FG)
             tk.Label(box, text=f"主题「{theme.label(key)}」不可用",
                      bg=self.BG_COLOR, fg=self.DANGER_FG,
                      font=app.title_font, anchor="w").pack(fill="x")
@@ -241,20 +291,25 @@ class ThemePicker:
             tk.Label(box, text=theme.format_fields(missing), bg=self.BG_COLOR,
                      fg=self.DANGER_FG, font=app.info_font,
                      justify="left", anchor="nw").pack(fill="x", pady=(px(4), 0))
-            path = os.path.join(theme.theme_dir(), key + ".json")
+            path = theme.path_of(key)
             tk.Label(box, text="文件：" + path, bg=self.BG_COLOR, fg=self.TIP_FG,
                      font=app.button_font_sm, anchor="w", justify="left",
                      wraplength=px(460)).pack(fill="x", pady=(px(12), 0))
-
         # ---------- 预览：示例控件 + 弹窗色块 ----------
-        def build_swatch(pv: tk.Frame, key: str) -> None:
-            pal = theme.PALETTES[key]
+        def build_swatch(pv: tk.Frame, key: str, pal: dict | None = None,
+                         label: str | None = None,
+                         desc: str | None = None) -> None:
+            """画示例预览（V1.15.11：`pal/label/desc` 可覆盖 —— 编辑时实时预览用）。"""
+            pal = pal if pal is not None else theme.PALETTES[key]
+            label = label if label is not None else theme.label(key)
+            if desc is None:
+                desc = theme.description(key)
             pv.configure(bg=pal["bg"], highlightbackground=pal["subtle"])
             box = tk.Frame(pv, bg=pal["bg"], padx=px(14), pady=px(12))
             box.pack(fill="both", expand=True)
-            _add_description(box, key, pal["translation"])   # 左下角描述（V1.15.9）
+            _add_description(box, desc, pal["translation"])   # 左下角描述（V1.15.9）
 
-            tk.Label(box, text=f"示例界面 · {theme.label(key)}", bg=pal["bg"],
+            tk.Label(box, text=f"示例界面 · {label}", bg=pal["bg"],
                      fg=pal["translation"], font=app.button_font_sm,
                      anchor="w").pack(fill="x")
 
@@ -327,38 +382,118 @@ class ThemePicker:
             st = "disabled" if builtin else "normal"
             rename_btn.config(state=st)
             del_btn.config(state=st)
+            edit_btn.config(state=st)
 
         def refresh(select_key: str | None = None) -> None:
+            _build_tree()
             keys = theme.names()
-            lb.delete(0, "end")
-            for k in keys:
-                suffix = "" if theme.is_complete(k) else "（不可用）"
-                lb.insert("end", theme.label(k) + suffix)
             target = select_key or state.get("key") or getattr(app, "theme_name", None)
             if target not in keys:
                 target = keys[0] if keys else None
             if target is not None:
-                idx = keys.index(target)
-                lb.selection_clear(0, "end")
-                lb.selection_set(idx)
-                lb.activate(idx)
-                lb.see(idx)
+                iid = "theme::" + target
+                try:
+                    lb.selection_set(iid)
+                    lb.see(iid)
+                except tk.TclError:
+                    pass
                 state["key"] = target
             else:
                 state["key"] = None
             show_selected()
 
+        def _build_tree() -> None:
+            """重建左侧主题树（V1.15.10）。
+
+            结构：内置主题固定最顶部 → 子文件夹（目录优先）→ 各文件夹里的主题；
+            每次都重建为「全部展开」（主题页默认展开）。空文件夹也显示。
+            """
+            old = lb.get_children()
+            if old:
+                lb.delete(*old)
+            nodes.clear()
+            roots: dict = {"folders": {}, "themes": []}
+
+            def ensure_folder(rel: str) -> dict:
+                node = roots
+                for part in [p for p in rel.split("/") if p]:
+                    node = node["folders"].setdefault(
+                        part, {"folders": {}, "themes": []})
+                return node
+
+            for rel in theme.folders():
+                ensure_folder(rel)
+            for k in theme.names():
+                if k == theme.DEFAULT_THEME:
+                    continue                # 内置主题单独放最顶部
+                if "/" in k:
+                    head, _tail = k.rsplit("/", 1)
+                    ensure_folder(head)["themes"].append(k)
+                else:
+                    roots["themes"].append(k)
+
+            def insert_into(parent: str, node: dict, prefix: str) -> None:
+                for name in sorted(node["folders"]):
+                    rel = f"{prefix}/{name}" if prefix else name
+                    iid = "dir::" + rel
+                    lb.insert(parent, "end", iid=iid, text=name, open=True)
+                    nodes[iid] = ("folder", rel)
+                    insert_into(iid, node["folders"][name], rel)
+                for key in sorted(node["themes"], key=theme.label):
+                    iid = "theme::" + key
+                    suffix = "" if theme.is_complete(key) else "（不可用）"
+                    lb.insert(parent, "end", iid=iid,
+                              text=theme.label(key) + suffix)
+                    nodes[iid] = ("theme", key)
+
+            builtin_iid = "theme::" + theme.DEFAULT_THEME
+            lb.insert("", "end", iid=builtin_iid,
+                      text=theme.label(theme.DEFAULT_THEME))
+            nodes[builtin_iid] = ("theme", theme.DEFAULT_THEME)
+            insert_into("", roots, "")
+
+        def _set_all_open(open_: bool) -> None:
+            """全部展开 / 全部折叠（仅文件夹节点）。"""
+            def walk(iid: str) -> None:
+                for child in lb.get_children(iid):
+                    try:
+                        if lb.get_children(child):
+                            lb.item(child, open=open_)
+                    except tk.TclError:
+                        pass
+                    walk(child)
+
+            walk("")
+
+        def on_click(event: tk.Event) -> str | None:
+            """单击文件夹行 → 展开/折叠；单击主题行 → 走默认选中。"""
+            try:
+                iid = lb.identify_row(event.y)
+            except tk.TclError:
+                return None
+            kind, _value = nodes.get(iid or "", ("", ""))
+            if kind != "folder":
+                return None
+            try:
+                lb.item(iid, open=not bool(lb.item(iid, "open")))
+            except tk.TclError:
+                pass
+            return "break"
+
         def on_select(_event: tk.Event | None = None) -> None:
-            sel = lb.curselection()
+            sel = lb.selection()
             if not sel:
                 return
-            keys = theme.names()
-            i = sel[0]
-            if 0 <= i < len(keys):
-                state["key"] = keys[i]
-                show_selected()
+            kind, value = nodes.get(sel[0], ("", ""))
+            if kind != "theme":
+                return
+            if value == state.get("key"):
+                return                      # 同一主题（含程序化选中）
+            state["key"] = value
+            show_selected()
 
-        lb.bind("<<ListboxSelect>>", on_select)
+        lb.bind("<<TreeviewSelect>>", on_select)
+        lb.bind("<Button-1>", on_click, add="+")
 
         # ---------- 重命名：内嵌模态（显示名 + 文件名） ----------
         def ask_rename(old_key: str) -> tuple[str, str] | None:
@@ -393,8 +528,11 @@ class ThemePicker:
                 return ent, var
 
             name_entry, name_var = _row("显示名", theme.label(old_key))
-            key_entry, key_var = _row("文件名", old_key)
-            tk.Label(panel, text="（文件名即主题 key，不含 .json）",
+            old_dir, _sep, old_stem = old_key.rpartition("/")
+            key_entry, key_var = _row("文件名", old_stem)
+            tk.Label(panel,
+                     text=((f"（所在文件夹：{old_dir}；文件名不含 .json）"
+                            if old_dir else "（文件名即主题 key，不含 .json）")),
                      bg=self.SUBTLE_COLOR, fg=self.TIP_FG,
                      font=app.button_font_sm, anchor="w").pack(
                 fill="x", pady=(px(4), 0))
@@ -431,25 +569,26 @@ class ThemePicker:
 
             def submit(_event=None) -> str:
                 new_name = name_var.get().strip()
-                new_key = key_var.get().strip()
+                new_stem = key_var.get().strip()
                 if not new_name:
                     err_var.set("显示名不能为空")
                     return "break"
-                if not new_key:
+                if not new_stem:
                     err_var.set("文件名不能为空")
                     return "break"
-                if any(ch in _BAD_NAME_CHARS for ch in new_key) \
-                        or new_key in (".", ".."):
+                if any(ch in _BAD_NAME_CHARS for ch in new_stem) \
+                        or new_stem in (".", ".."):
                     err_var.set('文件名不能含 \\ / : * ? " < > |')
                     return "break"
+                # 重命名保持原文件夹（V1.15.10：key = 相对路径）
+                new_key = f"{old_dir}/{new_stem}" if old_dir else new_stem
                 if new_key.lower() == theme.DEFAULT_THEME.lower() \
                         and old_key.lower() != theme.DEFAULT_THEME.lower():
                     err_var.set("文件名与内置主题 key 冲突")
                     return "break"
                 if new_key != old_key and (
                         new_key in theme.LABELS
-                        or os.path.exists(os.path.join(theme.theme_dir(),
-                                                       new_key + ".json"))):
+                        or os.path.exists(theme.path_of(new_key))):
                     err_var.set("已存在同名主题或文件，请换一个文件名")
                     return "break"
                 out["res"] = (new_name, new_key)
@@ -463,6 +602,7 @@ class ThemePicker:
             name_entry.bind("<Return>", submit)
             key_entry.bind("<Return>", submit)
             esc2 = root.bind("<Escape>", lambda e: close2(), add="+")
+            utils.modal_wait_begin(done2)      # V1.15.12：关窗时能放行
             try:
                 slide_in(root, ov)
                 name_entry.focus_set()
@@ -470,6 +610,8 @@ class ThemePicker:
                 root.wait_variable(done2)
             except tk.TclError:
                 pass
+            finally:
+                utils.modal_wait_end(done2)
             return out["res"]
 
         # ---------- 重命名：落盘 ----------
@@ -480,9 +622,8 @@ class ThemePicker:
             new_name, new_key = res
             if new_name == theme.label(old_key) and new_key == old_key:
                 return
-            tdir = theme.ensure_theme_dir()
-            old_path = os.path.join(tdir, old_key + ".json")
-            new_path = os.path.join(tdir, new_key + ".json")
+            old_path = theme.path_of(old_key)
+            new_path = theme.path_of(new_key)
             try:
                 with open(old_path, "r", encoding="utf-8-sig") as fh:
                     data = json.load(fh)
@@ -521,7 +662,7 @@ class ThemePicker:
             if key == theme.DEFAULT_THEME:
                 return
             label = theme.label(key)
-            path = os.path.join(theme.ensure_theme_dir(), key + ".json")
+            path = theme.path_of(key)
             ans = self._show(
                 "删除主题",
                 f"确定要删除主题「{label}」吗？\n\n"
@@ -559,8 +700,8 @@ class ThemePicker:
 
             tdir = theme.ensure_theme_dir()
             items = [(src, theme.inspect_file(src)) for src in files]
-            taken = {n[:-5].lower() for n in os.listdir(tdir)
-                     if n.lower().endswith(".json")}
+            # 导入固定放 theme 根目录（V1.15.10）：只与根目录同名 key 冲突
+            taken = {k.lower() for k in theme.names() if "/" not in k}
             taken.add(theme.DEFAULT_THEME.lower())
             conflict_flags = [(not info["error"])
                               and info["key"].lower() in taken
@@ -655,17 +796,38 @@ class ThemePicker:
                 self._show("导入主题", "\n".join(problems), kind=kind)
 
         # ---------- 按钮 ----------
+        edit_btn = tk.Button(act, text="编辑", command=lambda: on_edit(),
+                             **btn_flat)
+        edit_btn.pack(side="left")
         rename_btn = tk.Button(act, text="重命名", command=lambda: on_rename(),
                                **btn_flat)
-        rename_btn.pack(side="left")
+        rename_btn.pack(side="left", padx=(px(8), 0))
         tk.Button(act, text="打开文件夹", command=app._open_theme_dir,
                   **btn_flat).pack(side="left", padx=(px(8), 0))
         del_btn = tk.Button(act, text="删除", command=lambda: on_delete(),
                             **btn_danger)
         del_btn.pack(side="left", padx=(px(8), 0))
 
-        tk.Button(left, text="导入", command=do_import,
-                  **btn_flat).pack(fill="x", pady=(px(8), 0))
+        # 底部三按钮：导入 / 全部展开 / 全部折叠（等宽，V1.15.10）
+        left_btns = tk.Frame(left, bg=self.BG_COLOR)
+        left_btns.pack(fill="x", pady=(px(8), 0))
+        for _col in range(3):
+            left_btns.grid_columnconfigure(_col, weight=1,
+                                           uniform="theme-left-btn")
+        # width=9 让三个按钮的请求宽一致（CJK 一字算 2 unit），配合 uniform 等分；
+        # 三按钮 padx 必须相同，否则「列宽相等但控件宽不等」（V1.15.10 实测）
+        _btn_pad = px(3)
+        tk.Button(left_btns, text="导入", command=do_import, width=9,
+                  **btn_flat).grid(row=0, column=0, sticky="ew",
+                                   padx=_btn_pad)
+        tk.Button(left_btns, text="全部展开",
+                  command=lambda: _set_all_open(True), width=9,
+                  **btn_flat).grid(row=0, column=1, sticky="ew",
+                                   padx=_btn_pad)
+        tk.Button(left_btns, text="全部折叠",
+                  command=lambda: _set_all_open(False), width=9,
+                  **btn_flat).grid(row=0, column=2, sticky="ew",
+                                   padx=_btn_pad)
 
         tk.Label(bar, textvariable=msg_var, bg=self.BG_COLOR, fg=self.TIP_FG,
                  font=app.button_font_sm, anchor="w").pack(side="left")
@@ -680,7 +842,7 @@ class ThemePicker:
                     "主题文件不完整",
                     f"主题「{theme.label(key)}」缺少或包含无效字段：\n"
                     + theme.format_fields(missing)
-                    + f"\n\n请修正 {os.path.join(theme.theme_dir(), key + '.json')}"
+                    + f"\n\n请修正 {theme.path_of(key)}"
                     " 后重启播放器。",
                     kind="error")
                 return
@@ -698,15 +860,388 @@ class ThemePicker:
                 return
             do_delete(key)
 
-        tk.Button(bar, text="确定", command=on_ok,
-                  **btn_primary).pack(side="right")
-        tk.Button(bar, text="取消", command=lambda: _close(False),
-                  **btn_flat).pack(side="right", padx=(0, px(8)))
+        ok_btn = tk.Button(bar, text="确定", command=on_ok, **btn_primary)
+        ok_btn.pack(side="right")
+        cancel_btn = tk.Button(bar, text="取消", command=lambda: _close(False),
+                               **btn_flat)
+        cancel_btn.pack(side="right", padx=(0, px(8)))
+
+        # ---------- 编辑模式（V1.15.11） ----------
+        # 左侧主题树 → 编辑项列表（显示名 / 描述 / 21 个颜色字段；颜色行自带色块底色）；
+        # 点颜色行弹系统取色器 → 右侧预览实时刷新；点「保存」才写 json，「取消」放弃。
+        edit: dict = {"on": False, "key": "", "name": "", "desc": "",
+                      "colors": {}, "tree": None, "btns": None}
+        edit_nodes: dict[str, str] = {}      # iid → "name"/"description"/颜色字段
+
+        def _contrast_fg(color: str) -> str:
+            """色块上的文字用黑还是白（按亮度，保证可读）。"""
+            try:
+                r = int(color[1:3], 16)
+                g = int(color[3:5], 16)
+                b = int(color[5:7], 16)
+            except (ValueError, IndexError):
+                return self.FG_COLOR
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            return "#000000" if lum >= 140 else "#FFFFFF"
+
+        def _ensure_edit_lb() -> ttk.Treeview:
+            if edit["tree"] is None:
+                # V1.15.12：多一列 val 专放色值（anchor="e" 右对齐）；
+                # #0 列放中文字段名（stretch 吃掉剩余宽）→ 色值贴右缘
+                ev = ttk.Treeview(left, columns=("val",), show="tree",
+                                  style=_style, height=12,
+                                  selectmode="browse")
+                _val_w = max(app.list_font.measure("#RRGGBB") + px(16),
+                             px(64))
+                ev.column("#0",
+                          width=max(_char_w * 20, _char_w * 36 - _val_w),
+                          stretch=True)
+                ev.column("val", width=_val_w, anchor="e", stretch=False)
+                ev.bind("<Button-1>", on_edit_click)
+                edit["tree"] = ev
+            return edit["tree"]
+
+        def _ensure_edit_btns() -> tk.Frame:
+            if edit["btns"] is None:
+                f = tk.Frame(left, bg=self.BG_COLOR)
+                for _c in (0, 1):
+                    f.grid_columnconfigure(_c, weight=1,
+                                           uniform="theme-edit-btn")
+                tk.Button(f, text="保存", command=on_edit_save, width=9,
+                          **btn_primary).grid(row=0, column=0, sticky="ew",
+                                              padx=px(3))
+                tk.Button(f, text="取消", command=on_edit_cancel, width=9,
+                          **btn_flat).grid(row=0, column=1, sticky="ew",
+                                           padx=px(3))
+                edit["btns"] = f
+            return edit["btns"]
+
+        def _edited_palette() -> dict[str, str]:
+            """编辑中的调色板（未设置的字段用内置调色板兜底，保证预览能画）。"""
+            pal: dict[str, str] = {}
+            for f in theme.FIELDS:
+                v = edit["colors"].get(f) or ""
+                pal[f] = (v if theme.is_color(v)
+                          else theme.BUILTIN_PALETTE.get(f, "#808080"))
+            return pal
+
+        def _show_edit_preview() -> None:
+            for w in preview.winfo_children():
+                w.destroy()
+            build_swatch(preview, edit["key"], pal=_edited_palette(),
+                         label=edit["name"] or "（未命名）", desc=edit["desc"])
+
+        def _refresh_edit_rows() -> None:
+            """重建左侧编辑项列表（V1.15.11）。
+
+            行 = #0 列「中文字段名」+ val 列「色值（右对齐）」（V1.15.12）；
+            颜色行用 tag 把整行染成该颜色；**不设选中** —— 选中态会被 style 的
+            selected 颜色盖成强调色（V1.15.12 修：设色后该行不再变强调色）。
+            """
+            tv = edit["tree"]
+            if tv is None:
+                return
+            old = tv.get_children()
+            if old:
+                tv.delete(*old)
+            edit_nodes.clear()
+            one_line = " ".join((edit["desc"] or "").split("\n"))
+            tv.insert("", "end", iid="f::name",
+                      text=f"显示名　{edit['name'] or '（空）'}", values=("",))
+            edit_nodes["f::name"] = "name"
+            tv.insert("", "end", iid="f::description",
+                      text=f"描述　{one_line or '（空）'}", values=("",))
+            edit_nodes["f::description"] = "description"
+            tv.tag_configure("unset", background=self.SUBTLE_COLOR,
+                             foreground=self.TIP_FG)
+            for f in theme.FIELDS:
+                iid = "f::" + f
+                cname = FIELD_LABELS.get(f, f)
+                edit_nodes[iid] = f
+                val = edit["colors"].get(f) or ""
+                if theme.is_color(val):
+                    tv.insert("", "end", iid=iid, text=cname,
+                              values=(val,), tags=(f,))
+                    tv.tag_configure(f, background=val,
+                                     foreground=_contrast_fg(val))
+                else:
+                    tv.insert("", "end", iid=iid, text=cname,
+                              values=("未设置",), tags=("unset",))
+
+        def _pick_color(field: str) -> None:
+            """弹系统取色器选色（V1.15.11）并即时刷新列表与预览。"""
+            cur = edit["colors"].get(field) or ""
+            init = cur if theme.is_color(cur) else "#000000"
+            try:
+                _rgb, picked = colorchooser.askcolor(
+                    color=init, parent=root,
+                    title=f"选择颜色 - {FIELD_LABELS.get(field, field)}")
+            except Exception:
+                picked = None
+            if not picked:
+                return
+            val = str(picked).strip().upper()
+            if not theme.is_color(val):
+                return
+            edit["colors"][field] = val
+            _refresh_edit_rows()
+            _show_edit_preview()
+
+        def _ask_text(title: str, initial: str,
+                      multiline: bool = False) -> str | None:
+            """单行/多行文本输入面板（V1.15.11；同「重命名」面板风格）。"""
+            out: dict = {"res": None}
+            done3 = tk.BooleanVar(master=root, value=False)
+            self._depth += 1
+            ov = tk.Frame(root, bg=self.BG_COLOR)
+            ov.place(x=0, y=0, relwidth=1, relheight=1)
+            ov.lift()
+            panel = tk.Frame(ov, bg=self.SUBTLE_COLOR, padx=px(20), pady=px(16),
+                             highlightthickness=2,
+                             highlightbackground=self.ACCENT_COLOR)
+            panel.place(relx=0.5, rely=0.5, anchor="center")
+            tk.Label(panel, text=title, bg=self.SUBTLE_COLOR,
+                     fg=self.ACCENT_COLOR, font=app.title_font,
+                     anchor="w").pack(fill="x")
+            var = tk.StringVar(value="")
+            if multiline:
+                widget = tk.Text(panel, width=44, height=5, wrap="word",
+                                 bg=self.ENTRY_BG, fg=self.FG_COLOR,
+                                 insertbackground=self.FG_COLOR, relief="flat",
+                                 font=app.info_font, highlightthickness=1,
+                                 highlightbackground=self.SUBTLE_COLOR,
+                                 highlightcolor=self.ACCENT_COLOR)
+                widget.pack(fill="both", expand=True, pady=(px(10), 0))
+                widget.insert("1.0", initial)
+            else:
+                var.set(initial)
+                widget = tk.Entry(panel, textvariable=var, bg=self.ENTRY_BG,
+                                  fg=self.FG_COLOR,
+                                  insertbackground=self.FG_COLOR, relief="flat",
+                                  font=app.info_font, highlightthickness=1,
+                                  highlightbackground=self.SUBTLE_COLOR,
+                                  highlightcolor=self.ACCENT_COLOR)
+                widget.pack(fill="x", pady=(px(10), 0), ipady=px(3),
+                            ipadx=px(4))
+            tk.Label(panel,
+                     text=("（可多行，支持 \\n 换行）" if multiline
+                           else "（显示名，不能为空）"),
+                     bg=self.SUBTLE_COLOR, fg=self.TIP_FG,
+                     font=app.button_font_sm, anchor="w").pack(
+                fill="x", pady=(px(4), 0))
+            err_var = tk.StringVar(value="")
+            tk.Label(panel, textvariable=err_var, bg=self.SUBTLE_COLOR,
+                     fg=self.DANGER_FG, font=app.button_font_sm,
+                     anchor="w").pack(fill="x", pady=(px(6), 0))
+            btns = tk.Frame(panel, bg=self.SUBTLE_COLOR)
+            btns.pack(fill="x", pady=(px(10), 0))
+            closing3 = {"on": False}
+
+            def close3() -> None:
+                if closing3["on"]:
+                    return
+                closing3["on"] = True
+                try:
+                    root.unbind("<Escape>", esc3)
+                except Exception:
+                    pass
+
+                def _after_close3() -> None:
+                    try:
+                        ov.destroy()
+                    except tk.TclError:
+                        pass
+                    self._depth = max(0, self._depth - 1)
+                    try:
+                        done3.set(True)
+                    except tk.TclError:
+                        pass
+
+                slide_out(root, ov, on_done=_after_close3)
+
+            def submit(_event=None) -> str:
+                text = (widget.get("1.0", "end-1c") if multiline
+                        else var.get()).strip()
+                if not multiline and not text:
+                    err_var.set("显示名不能为空")
+                    return "break"
+                out["res"] = text
+                close3()
+                return "break"
+
+            tk.Button(btns, text="确定", command=submit,
+                      **btn_primary).pack(side="right")
+            tk.Button(btns, text="取消", command=close3,
+                      **btn_flat).pack(side="right", padx=(0, px(8)))
+            if not multiline:
+                widget.bind("<Return>", submit)
+            esc3 = root.bind("<Escape>", lambda e: close3(), add="+")
+            utils.modal_wait_begin(done3)      # V1.15.12：关窗时能放行
+            try:
+                slide_in(root, ov)
+                widget.focus_set()
+                root.wait_variable(done3)
+            except tk.TclError:
+                pass
+            finally:
+                utils.modal_wait_end(done3)
+            return out["res"]
+
+        def _edit_name() -> None:
+            res = _ask_text("编辑显示名", edit["name"])
+            if res is None:
+                return
+            edit["name"] = res
+            _refresh_edit_rows()
+            _show_edit_preview()
+
+        def _edit_desc() -> None:
+            res = _ask_text("编辑描述（可多行）", edit["desc"], multiline=True)
+            if res is None:
+                return
+            edit["desc"] = res
+            _refresh_edit_rows()
+            _show_edit_preview()
+
+        def on_edit_click(event: tk.Event) -> str | None:
+            """单击编辑项 → 选色 / 改显示名 / 改描述（V1.15.11）。"""
+            tv = edit["tree"]
+            if tv is None:
+                return None
+            try:
+                iid = tv.identify_row(event.y)
+            except tk.TclError:
+                return None
+            field = edit_nodes.get(iid or "")
+            if not field:
+                return None
+            if field == "name":
+                _edit_name()
+            elif field == "description":
+                _edit_desc()
+            else:
+                _pick_color(field)
+            return "break"
+
+        def _set_edit_buttons(on: bool) -> None:
+            st = "disabled" if on else "normal"
+            for b in (edit_btn, rename_btn, del_btn, ok_btn, cancel_btn):
+                try:
+                    b.config(state=st)
+                except tk.TclError:
+                    pass
+
+        def on_edit() -> None:
+            """进入编辑模式（V1.15.11）：左侧树 → 编辑项列表。"""
+            key = state.get("key")
+            if not key or key == theme.DEFAULT_THEME or edit["on"]:
+                return
+            path = theme.path_of(key)
+            try:
+                with open(path, "r", encoding="utf-8-sig") as fh:
+                    data = json.load(fh)
+                if not isinstance(data, dict):
+                    raise ValueError("内容不是 JSON 对象")
+            except Exception as exc:
+                self._show("编辑主题", f"无法读取主题文件：\n{path}\n{exc}",
+                           kind="error")
+                return
+            desc = data.get("description")
+            edit["key"] = key
+            edit["name"] = str(data.get("name") or "").strip()
+            edit["desc"] = desc.strip() if isinstance(desc, str) else ""
+            edit["colors"] = {
+                f: (str(data.get(f)).upper()
+                    if theme.is_color(data.get(f)) else "")
+                for f in theme.FIELDS}
+            edit["on"] = True
+            lb.pack_forget()
+            left_btns.pack_forget()
+            _ensure_edit_lb().pack(side="top", fill="both", expand=True)
+            _ensure_edit_btns().pack(fill="x", pady=(px(8), 0))
+            _refresh_edit_rows()
+            _show_edit_preview()
+            _set_edit_buttons(True)
+            msg_var.set(f"正在编辑「{edit['name'] or key}」：点击字段修改"
+                        "（显示名 / 描述 / 颜色），改完点「保存」")
+
+        def _leave_edit_ui() -> None:
+            """退出编辑模式的 UI 切换（不写盘、不刷新预览）。"""
+            if edit["tree"] is not None:
+                edit["tree"].pack_forget()
+            if edit["btns"] is not None:
+                edit["btns"].pack_forget()
+            lb.pack(side="top", fill="both", expand=True)
+            left_btns.pack(fill="x", pady=(px(8), 0))
+            edit["on"] = False
+            _set_edit_buttons(False)
+
+        def on_edit_cancel() -> None:
+            """取消编辑（丢弃改动，V1.15.11）。"""
+            if not edit["on"]:
+                return
+            key = edit["key"]
+            _leave_edit_ui()
+            refresh(key)
+            msg_var.set("已取消编辑（未保存）")
+
+        def on_edit_save() -> None:
+            """保存编辑（V1.15.11）：校验 → 写回 json → scan → 退出编辑。"""
+            if not edit["on"]:
+                return
+            key = edit["key"]
+            name = edit["name"].strip()
+            if not name:
+                self._show("保存主题", "显示名不能为空。", kind="warning")
+                return
+            missing = [f for f in theme.FIELDS
+                       if not theme.is_color(edit["colors"].get(f) or "")]
+            if missing:
+                self._show("保存主题",
+                           "还有字段未设置：\n" + theme.format_fields(missing),
+                           kind="error")
+                return
+            path = theme.path_of(key)
+            data: dict = {}
+            try:
+                with open(path, "r", encoding="utf-8-sig") as fh:
+                    old = json.load(fh)
+                if isinstance(old, dict):
+                    data = old               # 保留未知字段（如有）
+            except Exception:
+                data = {}
+            data["name"] = name
+            desc = edit["desc"].strip()
+            if desc:
+                data["description"] = desc
+            else:
+                data.pop("description", None)
+            for f in theme.FIELDS:
+                data[f] = str(edit["colors"][f]).upper()
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(data, fh, ensure_ascii=False, indent=2)
+            except Exception as exc:
+                self._show("保存主题", f"写入失败：\n{path}\n{exc}",
+                           kind="error")
+                return
+            theme.scan()
+            _leave_edit_ui()
+            refresh(key)
+            if getattr(app, "theme_name", None) == key:
+                try:
+                    app.op.set_theme_display(key)
+                except Exception:
+                    pass
+            msg_var.set(f"已保存主题「{name}」（配色改动重启后生效）")
 
         # ---------- 模态 ----------
         def on_escape(_event=None):
             if self._depth > 0:
                 return None
+            if edit["on"]:
+                on_edit_cancel()
+                return "break"
             _close(False)
             return "break"
 
@@ -714,12 +1249,14 @@ class ThemePicker:
 
         slide_in(root, overlay)      # 进场动画：由下向上滑入 + 控件渐显（V1.15.7）
         refresh()
+        utils.modal_wait_begin(done)      # V1.15.12：关窗时能放行
         try:
             lb.focus_set()
             root.wait_variable(done)
         except tk.TclError:
             pass
         finally:
+            utils.modal_wait_end(done)
             try:
                 root.unbind("<Escape>", esc_bind)
             except Exception:

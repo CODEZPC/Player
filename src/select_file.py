@@ -26,6 +26,7 @@ from tkinter import filedialog, ttk
 
 from typing import TYPE_CHECKING
 
+import utils
 from utils import slide_in, slide_out
 
 if TYPE_CHECKING:                    # 仅类型检查，运行时零开销
@@ -179,6 +180,8 @@ class FileSelector:
         app = self.app
         root = self.root
         px = app._px
+        if getattr(app, "_closing", False):
+            return [], []                # 正在关窗（V1.15.12）
         exts = self.audio_exts if exts is None else exts
         filetypes = AUDIO_FILETYPES if filetypes is None else filetypes
 
@@ -488,12 +491,14 @@ class FileSelector:
 
         slide_in(root, overlay)      # 进场动画：由下向上滑入 + 控件渐显（V1.15.7）
         refresh()
+        utils.modal_wait_begin(done)     # V1.15.12：关窗时能放行
         try:
             lb.focus_set()
             root.wait_variable(done)
         except tk.TclError:
             pass
         finally:
+            utils.modal_wait_end(done)
             try:
                 root.unbind("<Escape>", esc_bind)
             except Exception:

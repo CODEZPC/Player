@@ -264,6 +264,7 @@ class LrcPlayerApp:
         self._overlay_event_binds: list[tuple[str, str]] = []
         # 全窗口弹窗开启标记（V1.12.16，防重入）
         self._dialog_open = False
+        self._closing = False        # 正在关闭（V1.15.12：防止关窗后继续开模态）
         self._overlay_cover_photo = None
         self._overlay_lyric_vars: list[tk.StringVar] = []
 
@@ -2177,7 +2178,7 @@ class LrcPlayerApp:
                 "主题文件不完整",
                 f"主题「{theme.label(key)}」缺少或包含无效字段：\n"
                 + theme.format_fields(missing)
-                + f"\n\n请修正 {os.path.join(theme.theme_dir(), key + '.json')}"
+                + f"\n\n请修正 {theme.path_of(key)}"
                 " 后重启播放器。",
                 kind="error")
             return
@@ -4377,6 +4378,8 @@ class LrcPlayerApp:
         """
         if buttons is None:
             buttons = (("确定", "ok"),)
+        if getattr(self, "_closing", False):
+            return buttons[-1][1]        # 正在关窗：不再开新模态（V1.15.12）
         bg, accent = DIALOG_KINDS.get(kind, DIALOG_KINDS["info"])
         panel_bg = SUBTLE_COLOR
         result: dict[str, str | None] = {"value": None}
@@ -4606,10 +4609,13 @@ class LrcPlayerApp:
         _tween(200, _grow_x,
                lambda: (_to_panel(), _tween(180, _grow_y, _anim_done)))
 
+        utils.modal_wait_begin(done)
         try:
             self.root.wait_variable(done)
         except tk.TclError:
             pass
+        finally:
+            utils.modal_wait_end(done)
         self._dialog_open = False
         return result["value"] or buttons[-1][1]
 
@@ -6775,6 +6781,16 @@ class LrcPlayerApp:
 
     def on_close(self) -> None:
         """窗口关闭时的清理。"""
+        if getattr(self, "_closing", False):
+            return
+        self._closing = True
+        # V1.15.12：先放行所有 wait_variable 模态 —— 否则在主题界面/弹窗等模态
+        # 打开时关窗，root.destroy() 后嵌套的 vwait 永不返回 → 进程挂在后台
+        # （窗口没了、单实例 IPC 端口不释放 → 再也无法启动）
+        try:
+            utils.modal_wait_release_all()
+        except Exception:
+            pass
         self._flush_config_save()   # 兜底保存最新配置/文件夹
         self._stop_prefetch_poll()  # 停预下载轮询（V1.14.22）
         self._prefetch_gen += 1     # 让在途的预下载线程收尾退出

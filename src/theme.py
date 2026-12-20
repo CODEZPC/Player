@@ -1,11 +1,13 @@
-"""主题（配色方案）—— 内置默认主题 + `_internal/theme/*.json` 可编辑主题。
+"""主题（配色方案）—— 内置默认主题 + `_internal/theme/**/*.json` 可编辑主题。
 
 ## 主题来源（V1.15.4）
 
 1. **内置默认主题「星夜蓝」**（key = `dark`）：写死在本模块里，
    **不可被 json 覆盖或删除**，永远可选 —— 保证任何情况下都有一个可用配色。
-2. **`_internal/theme/*.json`**：一个文件一套主题，用户可任意增删改。
-   - **key = 文件名（不含 `.json`）**；
+2. **`_internal/theme/**/*.json`**：一个文件一套主题，用户可任意增删改。
+   - 可用**子文件夹**整理（任意层级，V1.15.10）：如 `theme/Genshin/durin.json`；
+   - **key = 相对 theme 目录的路径（`/` 分隔，不含 `.json`）**，
+     如 `Genshin/durin`、`内置/green`（不同文件夹可以同名，靠路径区分）；
    - 文件内必须有 `name` 字段（显示名）；**缺 `name` 的文件直接跳过**；
    - 其余颜色字段若缺失或值非法，**该主题仍会出现在下拉列表里**，
      但选中时会弹窗列出缺失/无效的字段并拒绝保存（用户约定）。
@@ -78,7 +80,8 @@ BUILTIN_PALETTE: dict[str, str] = {
 PALETTES: dict[str, dict[str, str]] = {}   # key → 完整可用的调色板
 LABELS: dict[str, str] = {}                # key → 显示名
 DESCRIPTIONS: dict[str, str] = {}          # key → 主题描述（V1.15.9，可选）
-ORDER: list[str] = []                      # 下拉框顺序（内置在最前）
+FOLDERS: list[str] = []                    # 所有子文件夹（相对 theme 目录，"/" 分隔，V1.15.10）
+ORDER: list[str] = []                      # 下拉框/列表顺序（内置在最前）
 INCOMPLETE: dict[str, list[str]] = {}      # key → 缺失或无效的字段
 LOAD_ERRORS: list[str] = []                # 扫描时被跳过的文件及原因
 CONFIG_ERROR = ""                          # 启动时配置的主题不可用 → 提示文本
@@ -143,26 +146,50 @@ def _is_color(value: object) -> bool:
     return True
 
 
-def _read_file(path: str) -> tuple[str, dict | None, str]:
-    """读取一个主题 json：返回 `(key, 数据或 None, 错误说明)`。"""
-    key = os.path.splitext(os.path.basename(path))[0]
+def is_color(value: object) -> bool:
+    """公开版 `_is_color`（V1.15.11：主题编辑器校验用）。"""
+    return _is_color(value)
+
+
+def _read_file(path: str) -> tuple[dict | None, str]:
+    """读取一个主题 json：返回 `(数据或 None, 错误说明)`。"""
     try:
         with open(path, "r", encoding="utf-8-sig") as fh:
             data = json.load(fh)
     except Exception as exc:              # json 损坏 / 权限等
-        return key, None, f"读取失败：{exc}"
+        return None, f"读取失败：{exc}"
     if not isinstance(data, dict):
-        return key, None, "内容不是 JSON 对象"
+        return None, "内容不是 JSON 对象"
     name = data.get("name")
     if not isinstance(name, str) or not name.strip():
         # 用户约定：缺 name 字段直接跳过
-        return key, None, "缺少 name 字段"
-    return key, data, ""
+        return None, "缺少 name 字段"
+    return data, ""
+
+
+def path_of(key: object) -> str:
+    """主题 key → 对应的 json 文件路径（V1.15.10：key 可用 `/` 表示子文件夹）。
+
+    例：`path_of("Genshin/durin")` → `<theme_dir>/Genshin/durin.json`。
+    """
+    parts = [p for p in str(key).replace("\\", "/").split("/") if p]
+    if not parts:
+        return os.path.join(theme_dir(), DEFAULT_THEME + ".json")
+    return os.path.join(theme_dir(), *parts) + ".json"
+
+
+def folders() -> list[str]:
+    """所有子文件夹（相对 theme 目录的路径，"V1.15.10）：含空文件夹。"""
+    return list(FOLDERS)
 
 
 def scan() -> None:
-    """重新扫描主题目录，重建 `PALETTES / LABELS / ORDER / INCOMPLETE`。
+    """递归扫描主题目录，重建
+    `PALETTES / LABELS / DESCRIPTIONS / INCOMPLETE / FOLDERS / ORDER / LOAD_ERRORS`。
 
+    V1.15.10：`_internal/theme` 下可用子文件夹（任意层级）整理主题；
+    主题 key = 相对 theme 目录的路径（`/` 分隔、不含 `.json`）。
+    空文件夹也会进 `FOLDERS`（主题界面要显示它们）。
     幂等；不改变 `CURRENT` 与当前生效颜色（换色只在 `apply()` 里做）。
     """
     global LOAD_ERRORS
@@ -170,6 +197,7 @@ def scan() -> None:
     LABELS.clear()
     DESCRIPTIONS.clear()
     INCOMPLETE.clear()
+    FOLDERS.clear()
     ORDER.clear()
     LOAD_ERRORS = []
 
@@ -180,23 +208,35 @@ def scan() -> None:
     ORDER.append(DEFAULT_THEME)
 
     folder = ensure_theme_dir()
+    entries: list[tuple[str, str]] = []      # (key, 文件路径)
     try:
-        names = sorted(n for n in os.listdir(folder)
-                       if n.lower().endswith(".json"))
+        for root_dir, dirnames, filenames in os.walk(folder):
+            dirnames.sort()
+            rel_root = os.path.relpath(root_dir, folder).replace(os.sep, "/")
+            if rel_root == ".":
+                rel_root = ""
+            if rel_root:
+                FOLDERS.append(rel_root)
+            for filename in sorted(filenames):
+                if not filename.lower().endswith(".json"):
+                    continue
+                rel = f"{rel_root}/{filename}" if rel_root else filename
+                entries.append((rel[:-5], os.path.join(root_dir, filename)))
     except OSError:
-        names = []
+        entries = []
+    entries.sort(key=lambda item: item[0])
+    FOLDERS.sort()
 
-    for filename in names:
-        path = os.path.join(folder, filename)
-        key, data, err = _read_file(path)
+    for key, path in entries:
+        data, err = _read_file(path)
         if data is None:
-            LOAD_ERRORS.append(f"{filename}：{err}")
+            LOAD_ERRORS.append(f"{key}.json：{err}")
             continue
         if key.lower() == DEFAULT_THEME.lower():
-            LOAD_ERRORS.append(f"{filename}：key 与内置主题冲突，已忽略")
+            LOAD_ERRORS.append(f"{key}.json：key 与内置主题冲突，已忽略")
             continue
         if key in LABELS:
-            LOAD_ERRORS.append(f"{filename}：key 重复，已忽略")
+            LOAD_ERRORS.append(f"{key}.json：key 重复，已忽略")
             continue
 
         LABELS[key] = str(data["name"]).strip()
@@ -230,7 +270,7 @@ scan()
 # ===========================================================================
 
 def names() -> list[str]:
-    """可用主题 key 列表（内置默认在最前，其余按文件名排序）。"""
+    """可用主题 key 列表（内置默认在最前，其余按 key（相对路径）排序）。"""
     return list(ORDER)
 
 
@@ -280,7 +320,8 @@ def inspect_file(path: str) -> dict:
     `error` 非空 → 文件不可用（不能进列表）；`error` 为空但 `missing` 非空 →
     可导入，但属于「不可用主题」（预览侧会列出缺失字段）。
     """
-    key, data, err = _read_file(path)
+    key = os.path.splitext(os.path.basename(path))[0]
+    data, err = _read_file(path)
     if data is None:
         return {"key": key, "name": "", "missing": list(FIELDS), "error": err}
     missing = [f for f in FIELDS if not _is_color(data.get(f))]
@@ -330,7 +371,7 @@ def apply(name: object) -> str:
             miss = format_fields(INCOMPLETE.get(requested) or [])
             CONFIG_ERROR = (f"配置的主题「{LABELS[requested]}」缺少或包含无效字段：\n"
                             f"{miss}\n\n已临时改用内置主题「{BUILTIN_NAME}」，"
-                            f"请修正 {os.path.join(theme_dir(), requested + '.json')}")
+                            f"请修正 {path_of(requested)}")
         else:
             CONFIG_ERROR = (f"配置的主题「{requested}」在 theme 目录中不存在。\n"
                             f"已临时改用内置主题「{BUILTIN_NAME}」。")

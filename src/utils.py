@@ -16,7 +16,7 @@ if TYPE_CHECKING:   # 仅类型检查：app 依赖 utils，运行时导入会循
 # ===========================================================================
 
 APP_NAME = "Player PRO"
-APP_VERSION = "1.15.9"
+APP_VERSION = "1.15.12"
 
 
 # ===========================================================================
@@ -367,6 +367,43 @@ def load_bundled_fonts() -> tuple[bool, str]:
         return False, FONT_LOAD_WARNING
     FONT_LOAD_WARNING = ""
     return True, ""
+
+
+# ===========================================================================
+# 模态等待登记（V1.15.12）
+# ===========================================================================
+# 全窗口模态（show_dialog / FileSelector / ThemePicker 及其嵌套面板）都用
+# `root.wait_variable(完成变量)` 阻塞等待 —— Tcl 里会开一层嵌套 vwait。
+# **在模态打开时关闭窗口**：`root.destroy()` 后那层 vwait 永远不会返回 →
+# Python 进程挂在后台（窗口没了、单实例 IPC 端口不释放 → 再也起不来）。
+# 因此所有 wait 先把完成变量登记到这里；`app.on_close()` 在 destroy **之前**
+# 调 `modal_wait_release_all()` 把它们 set(True) → 嵌套 vwait 返回、调用栈
+# 正常展开（各模态自己的 finally 会清理并吞掉 TclError）。
+
+_MODAL_WAIT_VARS: list = []
+
+
+def modal_wait_begin(var) -> None:
+    """登记一个正在 `wait_variable` 的完成变量（V1.15.12）。"""
+    if var not in _MODAL_WAIT_VARS:
+        _MODAL_WAIT_VARS.append(var)
+
+
+def modal_wait_end(var) -> None:
+    """注销完成变量（wait 返回后调用，V1.15.12）。"""
+    try:
+        _MODAL_WAIT_VARS.remove(var)
+    except ValueError:
+        pass
+
+
+def modal_wait_release_all() -> None:
+    """放行所有在等的模态（应用关闭时调用，V1.15.12；容错已销毁的解释器）。"""
+    for var in list(_MODAL_WAIT_VARS):
+        try:
+            var.set(True)
+        except Exception:
+            pass
 
 
 # ===========================================================================
