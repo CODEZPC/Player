@@ -49,6 +49,7 @@ DEFAULTS: dict = {
         "auto_subtitle": False,  # 自动字幕（V1.14.0；V1.14.3 接入转写）
         "translate_parallel": 7,  # 翻译并行度 1~10（V1.14.3）
         "theme": "dark",        # 主题（V1.15.3；重启后生效）
+        "anim_mode": "full",    # 动画档位（V1.15.8：full 全开 / compat 兼容 / off 关闭）
     },
 }
 

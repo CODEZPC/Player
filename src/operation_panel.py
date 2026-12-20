@@ -12,6 +12,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import theme
+import utils
 
 # 「自定义」锚点九宫格按钮文本（3 行 × 3 列，行内/行间无缝）
 LYRIC_ANCHOR_SYMBOLS = {"tl": "↖", "t": "↑", "tr": "↗",
@@ -138,6 +139,11 @@ class SmoothScrollFrame(tk.Frame):
 
     # ---------------- 缓动动画 ----------------
     def _start_anim(self) -> None:
+        # 「动画」档位为「关闭」时不做平滑：直接到目标位置（V1.15.8）
+        if not utils.anim_smooth_enabled():
+            self._cancel_anim()
+            self._apply(self._target)
+            return
         if self._anim_id is None:
             self._anim_id = self.after(self.FRAME_MS, self._animate)
 
@@ -306,6 +312,7 @@ class OperationPanel:
         self.trans_btns: dict[bool, tk.Button] = {}    # 歌词自动翻译（V1.14.0）
         self.subtitle_btns: dict[bool, tk.Button] = {}  # 自动字幕（V1.14.0，锁定）
         self.dev_btns: dict[bool, tk.Button] = {}      # 开发者选项（V1.14.0）
+        self.anim_btns: dict[str, tk.Button] = {}      # 动画档位（V1.15.8）
         self.FOOTER_FG = FOOTER_FG                    # 底部信息灰色（V1.12.0；V1.15.3 随主题）
         self._footer_hours = -1
 
@@ -335,6 +342,7 @@ class OperationPanel:
         self._build_advanced(inner)
         self._build_options(inner)
         self._build_lyric_options(inner)
+        self._build_appearance(inner)      # 外观：主题 + 动画（V1.15.8）
         self._build_other(inner)           # 其他：实验性/开发者（V1.14.0）
         self._build_footer(inner)          # 底部版本/陪伴时长（V1.12.0）
         self._build_reset_app(inner)       # 重置应用（面板最下方居中，V1.14.0）
@@ -826,10 +834,27 @@ class OperationPanel:
             relief="flat", padx=6, pady=2)
         self.console_btn.pack(side="right")
 
-        # 主题（V1.15.3；V1.15.4 改为 json；V1.15.6 改为全窗口选择界面）
-        # 原「下拉 + 打开目录」合并为一个按钮，点击打开主题选择界面
-        row = tk.Frame(other_frame, bg=self.BG_COLOR)
-        self._other_theme_row = row
+        self.sync_other_rows()
+        self.refresh_other_buttons()
+
+    # ==================================================================
+    # 构建：外观（主题 + 动画）——V1.15.8
+    # ==================================================================
+
+    def _build_appearance(self, parent: tk.Frame) -> None:
+        """「外观」区（V1.15.8）：主题 + 动画档位（关闭 / 兼容 / 全开）。"""
+        frame = tk.Frame(parent, bg=self.BG_COLOR)
+        frame.pack(side="top", fill="x", pady=(18, 4))
+        self._appearance_frame = frame
+
+        tk.Label(frame, text="外观", bg=self.BG_COLOR,
+                 fg=self.ACCENT_COLOR, font=self.app.button_font,
+                 anchor="w").pack(anchor="w")
+
+        # 主题（V1.15.6 起为按钮 → 打开全窗口主题选择界面）
+        row = tk.Frame(frame, bg=self.BG_COLOR)
+        self._appearance_theme_row = row
+        row.pack(fill="x", pady=(2, 0))
         tk.Label(row, text="主题", bg=self.BG_COLOR, fg=self.FG_COLOR,
                  font=self.app.list_font, anchor="w",
                  width=8).pack(side="left")
@@ -844,8 +869,27 @@ class OperationPanel:
             relief="flat", padx=6, pady=2)
         self.theme_btn.pack(side="right")
 
-        self.sync_other_rows()
-        self.refresh_other_buttons()
+        # 动画档位：关闭（含操作列表平滑 + 弹窗）/ 兼容（只关窗口滑动）/ 全开
+        box = self._build_option_row(frame, "动画")
+        self._appearance_anim_row = box.master
+        for text, val in (("关闭", utils.ANIM_OFF),
+                          ("兼容", utils.ANIM_COMPAT),
+                          ("全开", utils.ANIM_FULL)):
+            self.anim_btns[val] = self._make_seam_button(
+                box, text, lambda v=val: self.app._set_anim_mode(v))
+        self.refresh_anim_buttons()
+
+    def refresh_anim_buttons(self) -> None:
+        """刷新「动画」三键高亮（V1.15.8）。"""
+        cur = getattr(self.app, "anim_mode", utils.ANIM_FULL)
+        for val, btn in self.anim_btns.items():
+            active = (val == cur)
+            try:
+                btn.config(
+                    bg=self.ACCENT_COLOR if active else self.SUBTLE_COLOR,
+                    fg=self.BG_COLOR if active else self.FG_COLOR)
+            except tk.TclError:
+                pass
 
     def set_theme_display(self, name: str) -> None:
         """外部（启动恢复 / 选主题 / 重命名 / 删除）同步主题按钮显示（V1.15.6）。"""
@@ -909,7 +953,6 @@ class OperationPanel:
             (getattr(self, "_other_dev_row", None), True),
             (getattr(self, "_other_ipc_row", None), dev),
             (getattr(self, "_other_console_row", None), dev),
-            (getattr(self, "_other_theme_row", None), True),
         )
         for row, _ in order:
             if row is None:

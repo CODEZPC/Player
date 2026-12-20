@@ -16,7 +16,7 @@ if TYPE_CHECKING:   # 仅类型检查：app 依赖 utils，运行时导入会循
 # ===========================================================================
 
 APP_NAME = "Player PRO"
-APP_VERSION = "1.15.7"
+APP_VERSION = "1.15.8"
 
 
 # ===========================================================================
@@ -384,6 +384,7 @@ def load_bundled_fonts() -> tuple[bool, str]:
 _ANIM_IN_MS = 220       # 进场时长
 _ANIM_OUT_MS = 180      # 退场时长
 _ANIM_STEP_MS = 12      # 帧间隔
+_ANIM_FADE_START = 2.0 / 3.0   # 滑到该进度后才开始渐显（最后 1/3 渐显完；退场对称）
 
 # 参与颜色渐变的控件选项（控件存在该选项才处理）
 _ANIM_COLOR_OPTIONS = (
@@ -395,6 +396,57 @@ _ANIM_COLOR_OPTIONS = (
 
 _anim_token = [0]                      # 全局动画序号（取消旧动画用）
 _anim_owners: dict[int, int] = {}      # id(frame) → 当前生效的动画序号
+
+# ---- 动画档位（V1.15.8）----
+# full = 全开；compat = 兼容（只关全窗口 Frame 滑动）；off = 关闭（含操作列表平滑 + 弹窗动画）
+ANIM_FULL = "full"
+ANIM_COMPAT = "compat"
+ANIM_OFF = "off"
+ANIM_MODES = (ANIM_FULL, ANIM_COMPAT, ANIM_OFF)
+ANIM_LABELS = {ANIM_FULL: "全开", ANIM_COMPAT: "兼容", ANIM_OFF: "关闭"}
+
+_anim_window_on = True     # 全窗口 Frame 滑入/滑出
+_anim_smooth_on = True     # 操作列表平滑滚动（SmoothScrollFrame）
+_anim_dialog_on = True     # 全窗口弹窗动画（show_dialog 点→线→面）
+
+
+def set_anim_mode(mode: object) -> str:
+    """设置动画档位，返回规范值（V1.15.8）。
+
+    - `full`（全开）：三类动画全开
+    - `compat`（兼容）：关全窗口 Frame 滑动（保留操作列表平滑 + 弹窗动画）
+    - `off`（关闭）：三类全关（操作列表平滑 + 弹窗动画 + 全窗口滑动）
+    """
+    global _anim_window_on, _anim_smooth_on, _anim_dialog_on
+    m = str(mode) if mode in ANIM_MODES else ANIM_FULL
+    _anim_window_on = (m == ANIM_FULL)
+    _anim_smooth_on = (m != ANIM_OFF)
+    _anim_dialog_on = (m != ANIM_OFF)
+    return m
+
+
+def anim_window_enabled() -> bool:
+    """全窗口 Frame 滑入/滑出动画是否开启。"""
+    return _anim_window_on
+
+
+def anim_smooth_enabled() -> bool:
+    """操作列表平滑滚动是否开启。"""
+    return _anim_smooth_on
+
+
+def anim_dialog_enabled() -> bool:
+    """全窗口弹窗动画是否开启。"""
+    return _anim_dialog_on
+
+
+def _fade_progress(t_lin: float, rising: bool) -> float:
+    """渐显/渐隐进度：只占**最后 1/3** 时长（退场对称：前 1/3 内渐隐完，之后纯滑动）。"""
+    if rising:
+        p = (t_lin - _ANIM_FADE_START) / (1.0 - _ANIM_FADE_START)
+    else:
+        p = 1.0 - t_lin / (1.0 - _ANIM_FADE_START)
+    return 0.0 if p < 0.0 else (1.0 if p > 1.0 else p)
 
 
 def _parse_hex_color(value: object) -> tuple[int, int, int] | None:
@@ -509,15 +561,17 @@ def _run_overlay_anim(root: tk.Misc, frame: tk.Misc, ms: int, rising: bool,
         if rising:
             e = 1.0 - (1.0 - t_lin) ** 3          # ease-out：减速
             y = int(round(h * (1.0 - e)))
-            fade = e
         else:
             e = t_lin * t_lin                     # ease-in：加速
             y = int(round(h * e))
-            fade = 1.0 - e
+        fade = _fade_progress(t_lin, rising)
         try:
             frame.place_configure(y=y)
         except tk.TclError:
             return
+        if last_fade[0] == fade:
+            return
+        last_fade[0] = fade
         for w, items in specs:
             for opt, to_str, to_rgb in items:
                 val = to_str if fade >= 0.999 else _mix_hex(base, to_rgb, fade)
@@ -525,6 +579,8 @@ def _run_overlay_anim(root: tk.Misc, frame: tk.Misc, ms: int, rising: bool,
                     w.configure(**{opt: val})
                 except tk.TclError:
                     pass
+
+    last_fade: list = [None]
 
     clock = {"t0": time.monotonic()}
 
@@ -543,6 +599,9 @@ def _run_overlay_anim(root: tk.Misc, frame: tk.Misc, ms: int, rising: bool,
             t = min(1.0, (time.monotonic() - clock["t0"]) * 1000.0
                     / max(1, ms))
             apply(t)
+            # 强制同步重绘：Tk 默认把重绘拖到 idle，逐帧位移动画若不等重绘完成，
+            # 旧位置会留在屏幕上→「残影/重影」（V1.15.8 修）
+            root.update_idletasks()
         except tk.TclError:
             finish()
             return
@@ -555,6 +614,10 @@ def _run_overlay_anim(root: tk.Misc, frame: tk.Misc, ms: int, rising: bool,
             finish()
 
     apply(0.0)
+    try:
+        root.update_idletasks()
+    except tk.TclError:
+        pass
     clock["t0"] = time.monotonic()      # 计时从首帧布置完成之后开始
     try:
         root.after(_ANIM_STEP_MS, step)
@@ -566,7 +629,14 @@ def slide_in(root: tk.Misc, frame: tk.Misc, ms: int = _ANIM_IN_MS) -> None:
     """全窗口 Frame 从窗口下边缘向上滑入（减速）+ 子控件颜色渐显（V1.15.7）。
 
     调用后立即返回；动画由 `root.after` 驱动（`wait_variable` 模态 / mainloop 均可）。
+    `动画`档位非「全开」时直接到终态（不播动画，V1.15.8）。
     """
+    if not _anim_window_on:
+        try:
+            frame.place_configure(y=0)
+        except tk.TclError:
+            pass
+        return
     _run_overlay_anim(root, frame, ms, True, None)
 
 
@@ -575,6 +645,14 @@ def slide_out(root: tk.Misc, frame: tk.Misc, ms: int = _ANIM_OUT_MS,
     """全窗口 Frame 向下加速滑出 + 渐隐；结束后调 `on_done()`（V1.15.7）。
 
     幂等：同一 frame 重复调用只有最后一次生效（旧动画自动作废）。
+    `动画`档位非「全开」时直接调 `on_done`（立即销毁，V1.15.8）。
     """
+    if not _anim_window_on:
+        if on_done is not None:
+            try:
+                on_done()
+            except Exception:
+                pass
+        return
     _run_overlay_anim(root, frame, ms, False, on_done)
 

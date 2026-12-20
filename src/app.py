@@ -233,6 +233,8 @@ class LrcPlayerApp:
         # 主题（V1.15.3）：实际生效的是启动时 theme.apply() 的那套，
         # 这里的值仅用于记住用户选择并回显到下拉框（换主题需重启）。
         self.theme_name = theme.CURRENT
+        # 动画档位（V1.15.8：关闭 / 兼容 / 全开，立即生效，持久化）
+        self.anim_mode = utils.ANIM_FULL
         self.auto_subtitle_enabled = False     # 自动字幕（持久化；接口未接入）
         self.dev_options_enabled = False       # 开发者选项（**不持久化**）
         self._trans_gen = 0                    # 自动翻译世代（切歌/关闭即失效）
@@ -2200,6 +2202,18 @@ class LrcPlayerApp:
         key = ThemePicker(self).open()
         if key:
             self._set_theme(key)
+
+    def _set_anim_mode(self, mode: str) -> None:
+        """设置动画档位（V1.15.8）：关闭 / 兼容 / 全开，立即生效并保存。"""
+        m = utils.set_anim_mode(mode)
+        changed = (m != getattr(self, "anim_mode", None))
+        self.anim_mode = m
+        try:
+            self.op.refresh_anim_buttons()
+        except Exception:
+            pass
+        if changed:
+            self._schedule_config_save()
 
     def _open_theme_dir(self) -> None:
         """在文件管理器中打开主题目录（V1.15.4）。"""
@@ -4529,6 +4543,15 @@ class LrcPlayerApp:
         dlg.configure(bg=accent, highlightthickness=0)
 
         def _tween(ms, on_frame, on_done=None):
+            # 「动画」档位为「关闭」时不做补间：直接到终态（V1.15.8）
+            if not utils.anim_dialog_enabled():
+                try:
+                    on_frame(1.0)
+                    if on_done is not None:
+                        on_done()
+                except tk.TclError:
+                    pass
+                return
             t0 = time.monotonic()
             def step():
                 anim["id"] = None
@@ -5085,6 +5108,8 @@ class LrcPlayerApp:
             "translate_parallel": int(self.translate_parallel),
             # 主题（V1.15.3：重启后生效）
             "theme": self.theme_name,
+            # 动画档位（V1.15.8：立即生效）
+            "anim_mode": self.anim_mode,
         }
 
     def _collect_persist(self) -> dict:
@@ -5270,6 +5295,13 @@ class LrcPlayerApp:
         except Exception:
             self.translate_parallel = 7
         self.dev_options_enabled = False
+        # 动画档位（V1.15.8：立即生效；默认全开）
+        self.anim_mode = utils.set_anim_mode(
+            cfg.get("anim_mode") or utils.ANIM_FULL)
+        try:
+            self.op.refresh_anim_buttons()
+        except Exception:
+            pass
         self._sync_other_ui()
 
     def _load_persisted_state(self) -> None:
