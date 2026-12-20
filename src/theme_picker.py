@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING
 
 import theme
 from select_file import FileSelector
+from utils import slide_in, slide_out
 
 if TYPE_CHECKING:                    # 仅类型检查，运行时零开销
     from app import LrcPlayerApp
@@ -180,16 +181,25 @@ class ThemePicker:
 
         msg_var = tk.StringVar(value="选择一个主题后点「确定」，重启后生效")
 
+        closing = {"on": False}
+
         def _close(ok: bool = False) -> None:
+            if closing["on"]:
+                return
+            closing["on"] = True
             result["key"] = state["key"] if ok else None
-            try:
-                overlay.destroy()
-            except tk.TclError:
-                pass
-            try:
-                done.set(True)
-            except tk.TclError:
-                pass
+
+            def _after_close() -> None:
+                try:
+                    overlay.destroy()
+                except tk.TclError:
+                    pass
+                try:
+                    done.set(True)
+                except tk.TclError:
+                    pass
+
+            slide_out(root, overlay, on_done=_after_close)
 
         # ---------- 预览：不可用主题（显示缺失字段） ----------
         def build_missing(pv: tk.Frame, key: str, missing: list[str]) -> None:
@@ -368,20 +378,29 @@ class ThemePicker:
             btns = tk.Frame(panel, bg=self.SUBTLE_COLOR)
             btns.pack(fill="x", pady=(px(10), 0))
 
+            closing2 = {"on": False}
+
             def close2() -> None:
+                if closing2["on"]:
+                    return
+                closing2["on"] = True
                 try:
                     root.unbind("<Escape>", esc2)
                 except Exception:
                     pass
-                try:
-                    ov.destroy()
-                except tk.TclError:
-                    pass
-                self._depth = max(0, self._depth - 1)
-                try:
-                    done2.set(True)
-                except tk.TclError:
-                    pass
+
+                def _after_close2() -> None:
+                    try:
+                        ov.destroy()
+                    except tk.TclError:
+                        pass
+                    self._depth = max(0, self._depth - 1)
+                    try:
+                        done2.set(True)
+                    except tk.TclError:
+                        pass
+
+                slide_out(root, ov, on_done=_after_close2)
 
             def submit(_event=None) -> str:
                 new_name = name_var.get().strip()
@@ -418,6 +437,7 @@ class ThemePicker:
             key_entry.bind("<Return>", submit)
             esc2 = root.bind("<Escape>", lambda e: close2(), add="+")
             try:
+                slide_in(root, ov)
                 name_entry.focus_set()
                 name_entry.selection_range(0, "end")
                 root.wait_variable(done2)
@@ -665,6 +685,7 @@ class ThemePicker:
 
         esc_bind = root.bind("<Escape>", on_escape, add="+")
 
+        slide_in(root, overlay)      # 进场动画：由下向上滑入 + 控件渐显（V1.15.7）
         refresh()
         try:
             lb.focus_set()

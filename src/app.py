@@ -27,6 +27,8 @@ from utils import (
     status_sep,
     bind_tooltip,
     resource_path,
+    slide_in,
+    slide_out,
     APP_NAME,
     APP_VERSION,
 )
@@ -5587,6 +5589,7 @@ class LrcPlayerApp:
         self._build_lyric_overlay()
         self._refresh_overlay_header()
         self._update_lyric_overlay()
+        slide_in(self.root, self._lyric_overlay)   # 进场动画（V1.15.7）
 
     def _build_lyric_overlay(self) -> None:
         """构建全窗口浮层：左栏放大封面+歌曲信息，右栏七行歌词。"""
@@ -6067,6 +6070,7 @@ class LrcPlayerApp:
                 add="+")
         except tk.TclError:
             self._cover_esc_bind = None
+        slide_in(self.root, frame)        # 进场动画（V1.15.7）
 
     def _close_cover_fullscreen(self) -> None:
         """关闭全屏封面并清理引用（V1.12.7，幂等）。"""
@@ -6077,13 +6081,16 @@ class LrcPlayerApp:
                 pass
         self._cover_esc_bind = None
         frame = self._cover_fullscreen
-        if frame is not None:
-            try:
-                frame.destroy()
-            except tk.TclError:
-                pass
         self._cover_fullscreen = None
         self._cover_fullscreen_photo = None
+        if frame is not None:
+            def _destroy_cover() -> None:
+                try:
+                    frame.destroy()
+                except tk.TclError:
+                    pass
+
+            slide_out(self.root, frame, on_done=_destroy_cover)   # 退场动画（V1.15.7）
 
     def _on_overlay_configure(self, event: tk.Event) -> None:
         """浮层尺寸变化：更新换行宽度，并按高度防抖调整歌词行数。"""
@@ -6118,7 +6125,7 @@ class LrcPlayerApp:
         self._update_lyric_overlay()
 
     def _close_lyric_overlay(self) -> None:
-        """销毁歌词浮层并清理引用。"""
+        """关闭歌词浮层：先播退场动画（下滑+渐隐），播完再销毁（V1.15.7）。"""
         if self._lyric_overlay is None:
             return
         self._close_cover_fullscreen()   # 先关全屏封面（V1.12.7）
@@ -6132,7 +6139,7 @@ class LrcPlayerApp:
             except Exception:
                 pass
             self._overlay_rows_timer = None
-        self._lyric_overlay.destroy()
+        overlay = self._lyric_overlay
         self._lyric_overlay = None
         self._overlay_cover_photo = None
         self._overlay_lyric_vars = []
@@ -6146,6 +6153,14 @@ class LrcPlayerApp:
         self._overlay_progress_frac = -1.0
         self._overlay_trans_label = None
         self._overlay_trans_var = None
+
+        def _destroy_overlay() -> None:
+            try:
+                overlay.destroy()
+            except tk.TclError:
+                pass
+
+        slide_out(self.root, overlay, on_done=_destroy_overlay)   # 退场动画
 
     def _refresh_overlay_header(self) -> None:
         """刷新浮层左栏：放大封面、歌曲名、歌手名。"""

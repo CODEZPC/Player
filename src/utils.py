@@ -2,6 +2,7 @@
 
 import os
 import sys
+import time
 import tkinter as tk
 from tkinter import font as tkfont
 from typing import TYPE_CHECKING
@@ -15,7 +16,7 @@ if TYPE_CHECKING:   # 仅类型检查：app 依赖 utils，运行时导入会循
 # ===========================================================================
 
 APP_NAME = "Player PRO"
-APP_VERSION = "1.15.6"
+APP_VERSION = "1.15.7"
 
 
 # ===========================================================================
@@ -366,3 +367,214 @@ def load_bundled_fonts() -> tuple[bool, str]:
         return False, FONT_LOAD_WARNING
     FONT_LOAD_WARNING = ""
     return True, ""
+
+
+# ===========================================================================
+# 全窗口 Frame 滑入 / 滑出动画（V1.15.7）
+# ===========================================================================
+#
+# 用于所有「全窗口 Frame 界面」（打开文件 / 主题选择 / 重命名面板 / 歌词浮层 /
+# 全屏封面）：打开时由窗口下边缘向上滑入并**减速**（ease-out），退出反之——
+# 向下**加速**滑出（ease-in）；滑动同时把子树控件的颜色由「面板底色」插值到
+# 本色（渐显），退出时插值回底色（渐隐）。
+#
+# Tk 子控件没有透明度选项，所以「渐显/渐隐」用**颜色线性插值**实现（控件从与
+# 底色同色 → 本色）；ttk 控件（滚动条 / 下拉）与图片没有逐控件颜色，不变。
+
+_ANIM_IN_MS = 220       # 进场时长
+_ANIM_OUT_MS = 180      # 退场时长
+_ANIM_STEP_MS = 12      # 帧间隔
+
+# 参与颜色渐变的控件选项（控件存在该选项才处理）
+_ANIM_COLOR_OPTIONS = (
+    "background", "foreground",
+    "activebackground", "activeforeground",
+    "selectbackground", "selectforeground",
+    "insertbackground",
+)
+
+_anim_token = [0]                      # 全局动画序号（取消旧动画用）
+_anim_owners: dict[int, int] = {}      # id(frame) → 当前生效的动画序号
+
+
+def _parse_hex_color(value: object) -> tuple[int, int, int] | None:
+    """`#RRGGBB` / `#RGB` → `(r, g, b)`；解析不了（命名色等）返回 None。"""
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    if len(s) == 7 and s[0] == "#":
+        try:
+            return int(s[1:3], 16), int(s[3:5], 16), int(s[5:7], 16)
+        except ValueError:
+            return None
+    if len(s) == 4 and s[0] == "#":
+        try:
+            return (int(s[1] * 2, 16), int(s[2] * 2, 16), int(s[3] * 2, 16))
+        except ValueError:
+            return None
+    return None
+
+
+def _mix_hex(a: tuple[int, int, int], b: tuple[int, int, int],
+            t: float) -> str:
+    """颜色线性插值：t=0 → a，t=1 → b。"""
+    return "#%02X%02X%02X" % (
+        round(a[0] + (b[0] - a[0]) * t),
+        round(a[1] + (b[1] - a[1]) * t),
+        round(a[2] + (b[2] - a[2]) * t),
+    )
+
+
+def _collect_fade_specs(frame: tk.Misc, base: tuple[int, int, int]):
+    """收集 `frame` 子树里可做颜色渐变的控件。
+
+    返回 `[(widget, [(option, 目标色字符串, 目标 RGB), ...]), ...]`；
+    只记录「目标色 != 面板底色」的选项（等于底色的渐变没意义）。
+    ttk 控件没有逐控件颜色（`keys()` 里没有这些选项）→ 自动跳过。
+    """
+    specs = []
+    stack: list = [frame]
+    while stack:
+        w = stack.pop()
+        try:
+            stack.extend(w.winfo_children())
+        except tk.TclError:
+            continue
+        try:
+            keys = set(w.keys())
+        except tk.TclError:
+            continue
+        items = []
+        for opt in _ANIM_COLOR_OPTIONS:
+            if opt not in keys:
+                continue
+            try:
+                raw = w.cget(opt)
+            except tk.TclError:
+                continue
+            rgb = _parse_hex_color(raw)
+            if rgb is None or rgb == base:
+                continue
+            items.append((opt, str(raw), rgb))
+        if items:
+            specs.append((w, items))
+    return specs
+
+
+def _overlay_height(root: tk.Misc, frame: tk.Misc) -> int:
+    """窗口高度（拿不到就用请求高 / 屏幕高兑底）。"""
+    try:
+        h = int(root.winfo_height())
+        if h > 1:
+            return h
+        h = int(root.winfo_reqheight())
+        if h > 1:
+            return h
+    except (tk.TclError, ValueError):
+        pass
+    try:
+        h = int(frame.winfo_screenheight())
+        if h > 1:
+            return h
+    except (tk.TclError, ValueError):
+        pass
+    return 600
+
+
+def _run_overlay_anim(root: tk.Misc, frame: tk.Misc, ms: int, rising: bool,
+                      on_done=None) -> None:
+    """驱动一次滑入/滑出动画（不阻塞，靠 `root.after`）。
+
+    - `rising=True`（进场）：y 从 h → 0，缓动 ease-out（减速），颜色 底色 → 本色
+    - `rising=False`（退场）：y 从 0 → h，缓动 ease-in（加速），颜色 本色 → 底色
+    结束时若传了 `on_done` 则调用它（通常做 destroy / 结束模态）。
+    同一 frame 上重复启动时，旧动画自动作废。
+    """
+    try:
+        base = _parse_hex_color(frame.cget("background")) or (0, 0, 0)
+    except tk.TclError:
+        base = (0, 0, 0)
+    specs = _collect_fade_specs(frame, base)
+    h = _overlay_height(root, frame)
+
+    _anim_token[0] += 1
+    token = _anim_token[0]
+    key = id(frame)
+    _anim_owners[key] = token
+
+    def alive() -> bool:
+        return _anim_owners.get(key) == token
+
+    def apply(t_lin: float) -> None:
+        if rising:
+            e = 1.0 - (1.0 - t_lin) ** 3          # ease-out：减速
+            y = int(round(h * (1.0 - e)))
+            fade = e
+        else:
+            e = t_lin * t_lin                     # ease-in：加速
+            y = int(round(h * e))
+            fade = 1.0 - e
+        try:
+            frame.place_configure(y=y)
+        except tk.TclError:
+            return
+        for w, items in specs:
+            for opt, to_str, to_rgb in items:
+                val = to_str if fade >= 0.999 else _mix_hex(base, to_rgb, fade)
+                try:
+                    w.configure(**{opt: val})
+                except tk.TclError:
+                    pass
+
+    clock = {"t0": time.monotonic()}
+
+    def finish() -> None:
+        _anim_owners.pop(key, None)
+        if on_done is not None:
+            try:
+                on_done()
+            except Exception:
+                pass
+
+    def step() -> None:
+        if not alive():
+            return
+        try:
+            t = min(1.0, (time.monotonic() - clock["t0"]) * 1000.0
+                    / max(1, ms))
+            apply(t)
+        except tk.TclError:
+            finish()
+            return
+        if t < 1.0:
+            try:
+                root.after(_ANIM_STEP_MS, step)
+            except tk.TclError:
+                finish()
+        else:
+            finish()
+
+    apply(0.0)
+    clock["t0"] = time.monotonic()      # 计时从首帧布置完成之后开始
+    try:
+        root.after(_ANIM_STEP_MS, step)
+    except tk.TclError:
+        finish()
+
+
+def slide_in(root: tk.Misc, frame: tk.Misc, ms: int = _ANIM_IN_MS) -> None:
+    """全窗口 Frame 从窗口下边缘向上滑入（减速）+ 子控件颜色渐显（V1.15.7）。
+
+    调用后立即返回；动画由 `root.after` 驱动（`wait_variable` 模态 / mainloop 均可）。
+    """
+    _run_overlay_anim(root, frame, ms, True, None)
+
+
+def slide_out(root: tk.Misc, frame: tk.Misc, ms: int = _ANIM_OUT_MS,
+              on_done=None) -> None:
+    """全窗口 Frame 向下加速滑出 + 渐隐；结束后调 `on_done()`（V1.15.7）。
+
+    幂等：同一 frame 重复调用只有最后一次生效（旧动画自动作废）。
+    """
+    _run_overlay_anim(root, frame, ms, False, on_done)
+

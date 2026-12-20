@@ -26,6 +26,8 @@ from tkinter import filedialog, ttk
 
 from typing import TYPE_CHECKING
 
+from utils import slide_in, slide_out
+
 if TYPE_CHECKING:                    # 仅类型检查，运行时零开销
     from app import LrcPlayerApp
 
@@ -332,17 +334,27 @@ class FileSelector:
             if parent and parent != cur["dir"]:
                 go(parent)
 
+        closing = {"on": False}
+
         def _close(ok: bool = False, system: str | None = None) -> None:
+            """关闭界面：先播退场动画（下滑 + 渐隐），播完再销毁并结束模态。"""
+            if closing["on"]:
+                return
+            closing["on"] = True
             result["ok"] = ok
             result["system"] = system
-            try:
-                overlay.destroy()
-            except tk.TclError:
-                pass
-            try:
-                done.set(True)
-            except tk.TclError:
-                pass
+
+            def _after_close() -> None:
+                try:
+                    overlay.destroy()
+                except tk.TclError:
+                    pass
+                try:
+                    done.set(True)
+                except tk.TclError:
+                    pass
+
+            slide_out(root, overlay, on_done=_after_close)
 
         def on_path_enter(_event: tk.Event | None = None) -> None:
             """地址栏回车：目录→进入；文件→跳到所在目录并选中（V1.15.2）。"""
@@ -474,6 +486,7 @@ class FileSelector:
 
         esc_bind = root.bind("<Escape>", lambda e: _close(False), add="+")
 
+        slide_in(root, overlay)      # 进场动画：由下向上滑入 + 控件渐显（V1.15.7）
         refresh()
         try:
             lb.focus_set()
