@@ -61,6 +61,25 @@ def _mutagen_available() -> bool:
 _TRACK_TAG_KEYS = ("tracknumber", "track", "trck")
 _TRACK_NUMBER_RE = re.compile(r"\d+")
 
+# ---- 解码垫片与解码缓冲（V1.15.5）----
+# libsndfile 1.2.2 解码某些 MP3 时，**每一次读调用**开头都会给出约 1 个 MP3 帧
+# （实测最多约 1900 样本）的错乱数据 —— 与是否 seek 无关：纯顺序的 1024 帧小块
+# 连读同样会坏（实测 test\音频样本.mp3 有 66% 样本错）。规避办法：读之前先多退
+# `_SEEK_PAD` 个样本，用**同一次**读调用把「垫片 + 目标」一起读出来，再丢掉垫片。
+# 无损格式（WAV / FLAC）seek 精确，不需要垫片（`_seek_pad_for` 返回 0）。
+_SEEK_PAD = 8192          # 垫片样本数（≈ 7 个 44.1k MP3 帧，实测只需 ≤1900）
+_BUFFER_SECONDS = 0.5     # 解码缓冲一次预解码的时长（秒）
+
+
+def _seek_pad_for(sf_obj) -> int:
+    """该文件是否需要解码垫片（MPEG/MP3 → `_SEEK_PAD`，无损 → 0）。"""
+    try:
+        sub = (sf_obj.subtype or "").upper()
+        fmt = (sf_obj.format or "").upper()
+    except Exception:
+        return 0
+    return _SEEK_PAD if (sub.startswith("MPEG") or fmt == "MP3") else 0
+
 
 # ---------------------------------------------------------------------------
 # 相位声码器（保音高时间伸缩）
@@ -231,6 +250,10 @@ class AudioEngine:
         self._pitch_shift = 0.0  # 音高移调（半音，-12 ~ +12，0=原始；变调不变速）
         self._pv: PhaseVocoder | None = None
         self._pv_spill = None     # numpy 数组，首次 load/seek 时创建（延迟 numpy 导入）
+        # 解码缓冲（V1.15.5）：一次预解码一小段，回调只从缓冲切片（见 _read_range）
+        self._buf = None          # numpy 数组，起点 = _buf_start
+        self._buf_start = 0
+        self._seek_pad = 0        # MPEG 需要垫片，无损为 0（见 _SEEK_PAD）
 
         # 不在此探测后端：等后台预热完成后由 app 回调 probe()（或首次播放时同步探测）
 
@@ -307,6 +330,9 @@ class AudioEngine:
                     self._eof = False
                     self._paused = False
                     self._pv_spill = np.empty((0, self._ch), dtype=np.float32)
+                    self._seek_pad = _seek_pad_for(self._sf)
+                    self._buf = np.empty((0, self._ch), dtype=np.float32)
+                    self._buf_start = 0
                     self._pv = (PhaseVocoder(self._ch, self._pv_factor())
                                 if (self._pitch_fix
                                     or abs(self._pitch_shift) > 1e-9)
@@ -366,6 +392,7 @@ class AudioEngine:
                     except Exception:
                         pass
                 self._pos_frames = 0.0
+                self._clear_buffer()
 
     def seek(self, seconds: float) -> None:
         """跳转到指定位置并继续播放。"""
@@ -380,6 +407,7 @@ class AudioEngine:
                 self._pos_frames = float(frames)
                 self._eof = False
                 self._pv_spill = np.empty((0, self._ch), dtype=np.float32)
+                self._clear_buffer()
                 if self._pv:
                     self._pv.reset()
 
@@ -505,19 +533,61 @@ class AudioEngine:
         except Exception:
             outdata.fill(0.0)
 
-    def _read_range(self, start: int, count: int) -> np.ndarray:
-        """从绝对帧位置 start 读取 count 帧（不足补零）。"""
-        if self._sf is None or count <= 0:
+    def _clear_buffer(self) -> None:
+        """清空解码缓冲（load / stop / seek 时调用，V1.15.5）。"""
+        self._buf = (np.empty((0, self._ch), dtype=np.float32)
+                     if self._sf is not None else None)
+        self._buf_start = 0
+
+    def _decode_span(self, start: int, count: int) -> np.ndarray:
+        """精确解码 [start, start+count) 帧（不足补零，V1.15.5）。
+
+        先退 `self._seek_pad` 个样本，再用**一次**读调用取回「垫片 + 目标」并丢掉
+        垫片 —— 原因见 `_SEEK_PAD` 注释（MP3 每次读调用的前缀都是错乱数据）。
+        """
+        if count <= 0:
+            return np.zeros((0, self._ch), dtype=np.float32)
+        warm = max(0, start - self._seek_pad)
+        skip = start - warm
+        need = skip + count
+        try:
+            self._sf.seek(warm)
+            data = self._sf.read(need, dtype="float32", always_2d=True)
+        except Exception:
             return np.zeros((count, self._ch), dtype=np.float32)
+        if data.ndim == 1:
+            data = data[:, None]
+        if data.shape[0] < need:
+            data = np.concatenate(
+                [data,
+                 np.zeros((need - data.shape[0], self._ch),
+                          dtype=np.float32)], axis=0)
+        return data[skip:skip + count]
+
+    def _read_range(self, start: int, count: int) -> np.ndarray:
+        """从绝对帧位置 start 读取 count 帧（不足补零）。
+
+        V1.15.5：改为**解码缓冲** —— 一次预解码 `_BUFFER_SECONDS` 秒，之后的
+        回调直接从缓冲切片；只有缓冲装不下（跳转 / 大步长变速）才重新解码。
+        配合 `_decode_span` 的垫片读法，既不逐块 seek，也不会拿到 MP3 的坏前缀。
+        """
+        if self._sf is None or count <= 0:
+            return np.zeros((max(count, 0), self._ch), dtype=np.float32)
+        start = max(0, int(start))
         if start >= self._total_frames:
             return np.zeros((count, self._ch), dtype=np.float32)
-        self._sf.seek(start)
-        data = self._sf.read(count, dtype="float32", always_2d=True)
-        if data.shape[0] < count:
-            pad = np.zeros((count - data.shape[0], self._ch),
-                           dtype=np.float32)
-            data = np.concatenate([data, pad], axis=0)
-        return data
+
+        buf = self._buf
+        if buf is not None and len(buf):
+            off = start - self._buf_start
+            if 0 <= off and off + count <= len(buf):
+                return buf[off:off + count]
+
+        block = max(count, int(self._sr * _BUFFER_SECONDS))
+        data = self._decode_span(start, block)
+        self._buf = data
+        self._buf_start = start
+        return data[:count]
 
     def _read_resampled(self, start: float, count: int, step: float
                         ) -> np.ndarray:

@@ -826,42 +826,31 @@ class OperationPanel:
             relief="flat", padx=6, pady=2)
         self.console_btn.pack(side="right")
 
-        # 主题（V1.15.3；V1.15.4 改为 _internal/theme/*.json 可编辑）：重启后生效
+        # 主题（V1.15.3；V1.15.4 改为 json；V1.15.6 改为全窗口选择界面）
+        # 原「下拉 + 打开目录」合并为一个按钮，点击打开主题选择界面
         row = tk.Frame(other_frame, bg=self.BG_COLOR)
         self._other_theme_row = row
         tk.Label(row, text="主题", bg=self.BG_COLOR, fg=self.FG_COLOR,
                  font=self.app.list_font, anchor="w",
                  width=8).pack(side="left")
-        self.theme_var = tk.StringVar(
-            value=theme.label(getattr(self.app, "theme_name", theme.CURRENT)))
-        self.theme_box = ttk.Combobox(
-            row, textvariable=self.theme_var, state="readonly",
-            values=[theme.LABELS[k] for k in theme.names()], width=10,
-            style="LRC.TCombobox", font=self.app.button_font_sm)
-        self.theme_box.pack(side="right")
-        self.theme_box.bind("<<ComboboxSelected>>", self._on_theme_selected)
-        # 打开主题目录（V1.15.4）：方便用户增删改 json
-        self.theme_dir_btn = tk.Button(
-            row, text="打开目录",
-            command=self.app._open_theme_dir,
+        self.theme_btn = tk.Button(
+            row,
+            text=f"{theme.label(getattr(self.app, 'theme_name', theme.CURRENT))}…",
+            command=self.app._open_theme_picker,
             bg=self.SUBTLE_COLOR, fg=self.FG_COLOR,
             font=self.app.button_font_sm,
             activebackground=self.ACCENT_COLOR,
             activeforeground=self.BG_COLOR,
             relief="flat", padx=6, pady=2)
-        self.theme_dir_btn.pack(side="right", padx=(0, 6))
+        self.theme_btn.pack(side="right")
 
         self.sync_other_rows()
         self.refresh_other_buttons()
 
-    def _on_theme_selected(self, _event: tk.Event | None = None) -> None:
-        """下拉选择主题（V1.15.3：只写配置，重启后生效）。"""
-        self.app._set_theme(theme.key_of(self.theme_var.get()))
-
     def set_theme_display(self, name: str) -> None:
-        """外部（启动恢复 / 重置默认）同步主题下拉显示（V1.15.3）。"""
+        """外部（启动恢复 / 选主题 / 重命名 / 删除）同步主题按钮显示（V1.15.6）。"""
         try:
-            self.theme_var.set(theme.label(name))
+            self.theme_btn.config(text=f"{theme.label(name)}…")
         except (AttributeError, tk.TclError):
             pass
 

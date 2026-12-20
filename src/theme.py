@@ -254,6 +254,25 @@ def format_fields(fields: object) -> str:
     return "\n".join("、".join(items[i:i + 6]) for i in range(0, len(items), 6))
 
 
+def inspect_file(path: str) -> dict:
+    """检查任意路径下的主题 json 文件（V1.15.6：导入前 / 界面校验用）。
+
+    返回 dict：
+      - `key`：文件名（不含 `.json`）
+      - `name`：显示名（不可用时为 `""`）
+      - `missing`：缺失/无效的颜色字段列表
+      - `error`：结构性错误说明（读不了 / 非 JSON 对象 / 缺 name），空串=结构可用
+    `error` 非空 → 文件不可用（不能进列表）；`error` 为空但 `missing` 非空 →
+    可导入，但属于「不可用主题」（预览侧会列出缺失字段）。
+    """
+    key, data, err = _read_file(path)
+    if data is None:
+        return {"key": key, "name": "", "missing": list(FIELDS), "error": err}
+    missing = [f for f in FIELDS if not _is_color(data.get(f))]
+    return {"key": key, "name": str(data["name"]).strip(),
+            "missing": missing, "error": ""}
+
+
 
 def key_of(label_text: object) -> str:
     """由展示名反查 key（未知则回退内置默认主题）。"""

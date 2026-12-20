@@ -161,15 +161,28 @@ class FileSelector:
     # 窗口内全屏 Frame 浏览器
     # ==================================================================
 
-    def ask(self) -> tuple[list[str], list[str]]:
-        """展示浏览器（模态），返回 `(folders, files)`；取消返回两个空列表。"""
+    def ask(self, exts: set[str] | None = None, title: str = "打开",
+            allow_folders: bool = True,
+            filetypes: list[tuple[str, str]] | None = None,
+            system_title_files: str = "选择音频文件",
+            system_title_folder: str = "选择文件夹") -> tuple[list[str], list[str]]:
+        """展示浏览器（模态），返回 `(folders, files)`；取消返回两个空列表。
+
+        V1.15.6：可选参数化，供主题导入（只要 `.json`、不选文件夹）复用同一界面：
+        - `exts`：文件扩展名集合（默认音频扩展名）；
+        - `title`：标题文字；
+        - `allow_folders`：是否允许把文件夹作为结果（False 时未选中返回空）；
+        - `filetypes`：系统对话框的文件类型过滤。
+        """
         app = self.app
         root = self.root
         px = app._px
+        exts = self.audio_exts if exts is None else exts
+        filetypes = AUDIO_FILETYPES if filetypes is None else filetypes
 
         cur = {"dir": self._default_dir()}
-        result: dict[str, list[str] | bool] = {
-            "folders": [], "files": [], "ok": False}
+        result: dict = {"folders": [], "files": [], "ok": False,
+                        "system": None}
 
         done = tk.BooleanVar(master=root, value=False)
         prev_dialog_open = getattr(app, "_dialog_open", False)
@@ -183,7 +196,7 @@ class FileSelector:
         # ---------- 标题行 ----------
         head = tk.Frame(overlay, bg=self.BG_COLOR)
         head.pack(fill="x", padx=px(18), pady=(px(14), px(6)))
-        tk.Label(head, text="打开", bg=self.BG_COLOR, fg=self.FG_COLOR,
+        tk.Label(head, text=title, bg=self.BG_COLOR, fg=self.FG_COLOR,
                  font=app.title_font, anchor="w").pack(side="left")
 
         # ---------- 地址栏：[盘符下拉][剩余路径输入框]（V1.15.2） ----------
@@ -215,7 +228,9 @@ class FileSelector:
         # ---------- 提示 ----------
         tk.Label(
             overlay,
-            text="Ctrl 点选多个 / Shift 连选；双击文件夹进入、双击音频直接打开；可混选",
+            text="Ctrl 点选多个 / Shift 连选；双击文件夹进入、双击文件直接打开；可混选"
+            if allow_folders else
+            "Ctrl 点选多个 / Shift 连选；双击文件夹进入、双击文件直接选中",
             bg=self.BG_COLOR, fg=self.TIP_FG, font=app.button_font_sm,
             anchor="w").pack(fill="x", padx=px(18), pady=(px(2), 0))
 
@@ -283,7 +298,7 @@ class FileSelector:
                 dirs = []
             files = sorted(
                 n for n in names
-                if os.path.splitext(n)[1].lower() in self.audio_exts
+                if os.path.splitext(n)[1].lower() in exts
                 and os.path.isfile(os.path.join(cur["dir"], n)))
 
             for name in dirs:
@@ -317,8 +332,9 @@ class FileSelector:
             if parent and parent != cur["dir"]:
                 go(parent)
 
-        def _close(ok: bool = False) -> None:
+        def _close(ok: bool = False, system: str | None = None) -> None:
             result["ok"] = ok
+            result["system"] = system
             try:
                 overlay.destroy()
             except tk.TclError:
@@ -353,7 +369,7 @@ class FileSelector:
                     if select_file(target):
                         msg_var.set("")
                     else:
-                        msg_var.set("已跳到所在目录，但该文件不是支持的音频格式")
+                        msg_var.set("已跳到所在目录，但该文件不是支持的格式")
                     return
             msg_var.set("路径不存在或无法访问：" + raw)
 
@@ -400,40 +416,41 @@ class FileSelector:
                 elif kind == "file":
                     files.append(path)
             if not folders and not files:
+                if not allow_folders:
+                    msg_var.set("请在列表中选择文件")
+                    return
                 folders = [cur["dir"]]      # 未选中任何子项 → 用当前目录
             result["folders"] = folders
             result["files"] = files
             _close(True)
 
         def on_system_pick() -> None:
-            """使用系统对话框选取（先问选文件还是选文件夹）。"""
+            """使用系统对话框选取。
+
+            V1.15.6：选完「文件/文件夹」后**先退出本界面**（销毁遮罩、结束模态），
+            系统对话框由 `ask()` 在界面关闭后再弹出（避免系统对话框叠在本界面上）；
+            系统对话框被取消时直接结束本次打开（用户约定：不回到本界面）。
+            """
             choice = app.show_dialog(
                 "使用系统文件选取",
-                "系统对话框一次只能选一种。\n要选取什么？",
+                "系统对话框一次只能选一种。\n要选取什么？"
+                if allow_folders else "使用系统文件对话框选择文件？",
                 kind="question",
-                buttons=(("选择文件", "files"),
-                         ("选择文件夹", "folder"),
-                         ("取消", "cancel")),
+                buttons=((("选择文件", "files"),
+                          ("选择文件夹", "folder"),
+                          ("取消", "cancel")) if allow_folders else
+                         (("选择文件", "files"), ("取消", "cancel"))),
             )
             app._dialog_open = True         # show_dialog 关闭时复位过，重新占位
-            try:
-                path_entry.focus_set()
-            except tk.TclError:
-                pass
             if choice == "files":
-                picked = filedialog.askopenfilenames(
-                    parent=root, title="选择音频文件",
-                    filetypes=AUDIO_FILETYPES)
-                paths = [p for p in (picked or []) if p]
-                if paths:
-                    result["files"] = paths
-                    _close(True)
+                _close(False, system="files")
             elif choice == "folder":
-                folder = filedialog.askdirectory(
-                    parent=root, title="选择文件夹")
-                if folder:
-                    result["folders"] = [folder]
-                    _close(True)
+                _close(False, system="folder")
+            else:
+                try:
+                    path_entry.focus_set()
+                except tk.TclError:
+                    pass
 
         tk.Button(bar, text="上一级", command=go_up,
                   **btn_flat).pack(side="left")
@@ -475,6 +492,24 @@ class FileSelector:
             app._dialog_open = prev_dialog_open
 
         if not result["ok"]:
+            sys_pick = result.get("system")
+            if sys_pick == "files":
+                app._dialog_open = True
+                try:
+                    picked = filedialog.askopenfilenames(
+                        parent=root, title=system_title_files,
+                        filetypes=filetypes)
+                    return [], [p for p in (picked or []) if p]
+                finally:
+                    app._dialog_open = prev_dialog_open
+            elif sys_pick == "folder":
+                app._dialog_open = True
+                try:
+                    folder = filedialog.askdirectory(
+                        parent=root, title=system_title_folder)
+                    return ([folder] if folder else []), []
+                finally:
+                    app._dialog_open = prev_dialog_open
             return [], []
         return (list(result["folders"]),      # type: ignore[arg-type]
                 list(result["files"]))        # type: ignore[arg-type]

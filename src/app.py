@@ -33,6 +33,7 @@ from utils import (
 from console import PlayerConsole
 from lyric_editor import LyricEditor
 from select_file import FileSelector
+from theme_picker import ThemePicker
 
 
 # ===========================================================================
@@ -2190,6 +2191,14 @@ class LrcPlayerApp:
             "配色在程序启动时加载，请重启播放器后生效。",
             kind="info")
 
+    def _open_theme_picker(self) -> None:
+        """打开主题选择界面（V1.15.6）：全窗口 Frame，确定后走 `_set_theme`。"""
+        if getattr(self, "_dialog_open", False):
+            return
+        key = ThemePicker(self).open()
+        if key:
+            self._set_theme(key)
+
     def _open_theme_dir(self) -> None:
         """在文件管理器中打开主题目录（V1.15.4）。"""
         path = theme.ensure_theme_dir()
@@ -4332,7 +4341,9 @@ class LrcPlayerApp:
 
     def show_dialog(self, title: str, message: str, kind: str = "info",
                 buttons: tuple[tuple[str, str], ...] | None = None,
-                confirm_twice: bool = False) -> str:
+                confirm_twice: bool = False,
+                checkbox: str | None = None,
+                checkbox_state: dict | None = None) -> str:
         """全窗口模态弹窗（窗口内 Frame 遮罩 + 入场动画）。
 
         实现：在主窗口内 `place` 一个铺满的遮罩 Frame + 居中对话框，**不新建窗口**
@@ -4342,7 +4353,9 @@ class LrcPlayerApp:
         - `buttons` 为 `(文字, 返回值)` 序列，返回被点击项的返回值；
           Esc 等同点最后一项（通常是「取消」）；
         - `confirm_twice=True`：第一个按钮需点两次（第二次变红），
-          3 秒未再点自动复原。
+          3 秒未再点自动复原；
+        - `checkbox`（V1.15.6）：在消息下方显示一个复选框（文字即该参数）；
+          传入 `checkbox_state` dict 时，关闭前把 `{"checked": bool}` 写入其中。
         动画：① 中心一点横向拉成线 → ② 线纵向展开成面，
         展开过程中文本与按钮自上而下依次露出。
         """
@@ -4379,9 +4392,24 @@ class LrcPlayerApp:
         msg_lbl = tk.Label(dlg, text=message, bg=panel_bg, fg=FG_COLOR,
                            font=self.info_font, justify="center",
                            wraplength=wrap)
+        # 可选复选框（V1.15.6：如导入主题冲突时「为之后所有冲突应用」）
+        chk_var: tk.BooleanVar | None = None
+        chk_frame: tk.Frame | None = None
+        if checkbox:
+            chk_var = tk.BooleanVar(master=self.root, value=False)
+            chk_frame = tk.Frame(dlg, bg=panel_bg)
+            tk.Checkbutton(
+                chk_frame, text=checkbox, variable=chk_var,
+                bg=panel_bg, fg=FG_COLOR, selectcolor=ENTRY_BG,
+                activebackground=panel_bg, activeforeground=FG_COLOR,
+                font=self.button_font_sm, highlightthickness=0, bd=0,
+                anchor="w", justify="left", wraplength=wrap,
+            ).pack(anchor="w")
         row = tk.Frame(dlg, bg=panel_bg)
         title_lbl.pack(pady=(0, 12))
         msg_lbl.pack(pady=(0, 16))
+        if chk_frame is not None:
+            chk_frame.pack(pady=(0, 12))
         row.pack()
         state = {"armed": not confirm_twice}
         done = tk.BooleanVar(master=self.root, value=False)
@@ -4395,6 +4423,11 @@ class LrcPlayerApp:
                 return
             closing["on"] = True
             result["value"] = value
+            if checkbox_state is not None and chk_var is not None:
+                try:
+                    checkbox_state["checked"] = bool(chk_var.get())
+                except tk.TclError:
+                    pass
             if anim["id"] is not None:
                 try:
                     self.root.after_cancel(anim["id"])
@@ -4488,6 +4521,8 @@ class LrcPlayerApp:
         # 回到「纯强调色线条」阶段：无边框、内容隐藏
         title_lbl.pack_forget()
         msg_lbl.pack_forget()
+        if chk_frame is not None:
+            chk_frame.pack_forget()
         row.pack_forget()
         dlg.configure(bg=accent, highlightthickness=0)
 
@@ -4514,6 +4549,8 @@ class LrcPlayerApp:
         def _to_panel():                             # 线 → 面板：换回面板样式并放出内容
             title_lbl.pack(pady=(0, 12))
             msg_lbl.pack(pady=(0, 16))
+            if chk_frame is not None:
+                chk_frame.pack(pady=(0, 12))
             row.pack()
             dlg.configure(bg=panel_bg, highlightthickness=2,
                           highlightbackground=accent,
@@ -4522,6 +4559,8 @@ class LrcPlayerApp:
         def _to_line():                              # 面板 → 线：隐藏内容并变回纯强调色
             title_lbl.pack_forget()
             msg_lbl.pack_forget()
+            if chk_frame is not None:
+                chk_frame.pack_forget()
             row.pack_forget()
             dlg.configure(bg=accent, highlightthickness=0)
             dlg.place_configure(height=line_h)
@@ -4548,6 +4587,17 @@ class LrcPlayerApp:
             pass
         self._dialog_open = False
         return result["value"] or buttons[-1][1]
+
+    def show_dialog_checked(self, title: str, message: str,
+                            kind: str = "info",
+                            buttons: tuple[tuple[str, str], ...] | None = None,
+                            checkbox: str = "") -> tuple[str, bool]:
+        """同 `show_dialog`，但带一个复选框；返回 `(按钮值, 是否勾选)`（V1.15.6）。"""
+        state = {"checked": False}
+        value = self.show_dialog(
+            title, message, kind=kind, buttons=buttons,
+            checkbox=checkbox or None, checkbox_state=state)
+        return value, bool(state.get("checked"))
 
     def _is_pointer_in_cancel(self,
                               cancel_widget: tk.Widget | None = None) -> bool:
