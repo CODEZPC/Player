@@ -1004,9 +1004,10 @@ class LrcPlayerApp:
             self._btn_container.grid_columnconfigure(col, weight=0)
 
         # ---- 「打开…」：占 2 行高，宽度与其他按钮一致（V1.15.1 确认不加宽） ----
+        # 只有它够高 → 唯一应用 shortside_mid 的按钮（V1.15.14）
         self.open_btn = SkinButton(
             self._btn_container, text="打开…", command=self._open_any,
-            **btn_cfg)
+            short_mid=True, **btn_cfg)
         self.open_btn.grid(row=0, column=0, rowspan=2, sticky="nsew",
                            padx=(0, gap), pady=0)
 
@@ -4406,6 +4407,11 @@ class LrcPlayerApp:
         overlay = tk.Frame(self.root, bg=bg)
         overlay.place(x=0, y=0, relwidth=1, relheight=1)
         overlay.lift()
+        # 整窗背景皮肤（V1.15.14：整个窗口四周一圈完整边框，含 shortside_mid；
+        # 放在最底层，透明中部露出 kind 底色，居中弹窗面板盖在上面）
+        bg_skin = tk.Label(overlay, bd=0, highlightthickness=0, bg=bg)
+        bg_skin.place(x=0, y=0, relwidth=1, relheight=1)
+        btn_skin.attach(bg_skin, short_mid=True)
 
         wrap = max(260, min(int(w * 0.6), self._px(560)))
         line_h = self._px(6)          # 中心点/线高度（V1.13.0：更明显）
@@ -4528,13 +4534,16 @@ class LrcPlayerApp:
             cmd = (lambda v=value: _on_primary(v)) if (is_primary and confirm_twice) \
                 else (lambda v=value: _close(v))
             if is_primary:
+                # 弹窗按钮不用皮肤（V1.15.14）
                 btn = SkinButton(row, text=text, command=cmd,
+                                 no_skin=True,
                                  bg=accent, fg=BG_COLOR, font=self.button_font,
                                 activebackground=BG_COLOR, activeforeground=accent,
                                 relief="flat", padx=18, pady=5)
                 shell["primary"] = btn
             else:
                 btn = SkinButton(row, text=text, command=cmd,
+                                 no_skin=True,
                                  bg=BG_COLOR, fg=FG_COLOR, font=self.button_font,
                                  activebackground=accent, activeforeground=BG_COLOR,
                                 relief="flat", padx=18, pady=5)

@@ -476,7 +476,9 @@ class FileSelector:
                    **btn_primary).pack(side="right")
         SkinButton(bar, text="取消", command=lambda: _close(False),
                    **btn_flat).pack(side="right", padx=(0, px(8)))
+        # 顶欄 × 关闭按钮不用皮肤（V1.15.14）
         SkinButton(head, text="×", command=lambda: _close(False),
+                  no_skin=True,
                   bg=self.BG_COLOR, fg=self.FG_COLOR,
                   activebackground=self.SUBTLE_COLOR,
                   activeforeground=self.DANGER_FG, relief="flat", bd=0,
