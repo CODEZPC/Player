@@ -1,6 +1,9 @@
 """音乐播放器入口。
 
-启动流程（V1.8.7 起；V1.9.0 lazy import 优化）：
+启动流程（V1.8.7 起；V1.9.0 lazy import 优化；V1.15.15 加 DPI 感知）：
+-1. 最开头【DPI 感知】：`_enable_dpi_awareness()`（Win8.1+ `shcore.SetProcessDpiAwareness(2)`，
+    失败回退 `user32.SetProcessDPIAware()`）—— 必须在创建任何 Tk 窗口之前调用，让 Tk 按
+    物理像素渲染，避免系统位图拉伸导致文字发虚 / 控件锯齿。
 0. 最早期【单实例互斥】：直接尝试绑定 IPC 端口（轻量 ipc 模块，毫秒级，无重量级依赖）
    ——绑定成功即成为服务端，后续重复点击都会被识别并静默退出（消除多重启动窗口期）；
    绑定失败 = 已有实例 → 发送 SHOW/OPEN 通知后本进程直接退出（不创建任何窗口）。
@@ -24,6 +27,29 @@ import ipc
 import theme
 import utils
 from utils import APP_NAME, APP_VERSION
+
+
+def _enable_dpi_awareness() -> None:
+    """DPI 感知（V1.15.15）：必须在创建任何 Tk 窗口之前调用。
+
+    Win8.1+ 用 `shcore.SetProcessDpiAwareness(2)`（Per-Monitor DPI Aware，多显示器
+    不同缩放也能正确处理）；旧系统 / 调用失败回退 `user32.SetProcessDPIAware()`。
+    代码级声明在进程启动最早期执行，比打包清单 / 兼容性设置更可靠；
+    非 Windows 直接返回。
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+    except Exception:
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
 
 
 def _apply_theme_from_config() -> str:
@@ -65,6 +91,8 @@ def _pump_until(root: tk.Tk, preload_done: threading.Event) -> None:
 
 
 def main() -> None:
+    # DPI 感知（V1.15.15）：必须最先执行（在任何 Tk 窗口创建之前）
+    _enable_dpi_awareness()
     # 窗口版程序无控制台：第三方库（如 translators 经 exejs 调 node.exe）
     # 启动的控制台子进程会闪出黑窗 → 统一注入 CREATE_NO_WINDOW（V1.14.19）
     utils.suppress_child_console_windows()

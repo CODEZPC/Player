@@ -50,6 +50,7 @@ DEFAULTS: dict = {
         "translate_parallel": 7,  # 翻译并行度 1~10（V1.14.3）
         "theme": "dark",        # 主题（V1.15.3；重启后生效）
         "anim_mode": "full",    # 动画档位（V1.15.8：full 全开 / compat 兼容 / off 关闭）
+        "btn_skin": True,       # 按钮皮肤开关（V1.15.15：立即生效；默认开）
     },
 }
 

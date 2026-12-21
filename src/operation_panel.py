@@ -314,6 +314,7 @@ class OperationPanel:
         self.subtitle_btns: dict[bool, tk.Button] = {}  # 自动字幕（V1.14.0，锁定）
         self.dev_btns: dict[bool, tk.Button] = {}      # 开发者选项（V1.14.0）
         self.anim_btns: dict[str, tk.Button] = {}      # 动画档位（V1.15.8）
+        self.btn_skin_btns: dict[bool, tk.Button] = {}  # 按钮皮肤开关（V1.15.15）
         self.FOOTER_FG = FOOTER_FG                    # 底部信息灰色（V1.12.0；V1.15.3 随主题）
         self._footer_hours = -1
 
@@ -383,9 +384,10 @@ class OperationPanel:
             fg=self.FG_COLOR, font=self.app.info_font, anchor="e")
         self.speed_preview.pack(side="right", padx=(10, 0))
 
-        # 保音高：开 / 关（V1.14.0：从标题行移出，独立一行置于倍速条下方）
+        # 保音高：关 / 开（V1.14.0：从标题行移出，独立一行置于倍速条下方）
+        # V1.15.15：所有开/关统一「关 开」（开在右边）
         box = self._build_option_row(speed_frame, "保音高")
-        for text, val in (("开", True), ("关", False)):
+        for text, val in (("关", False), ("开", True)):
             self.pitch_fix_btns[val] = self._make_seam_button(
                 box, text, lambda v=val: self._set_pitch_fix(v))
         self.refresh_pitch_fix_buttons()
@@ -542,17 +544,17 @@ class OperationPanel:
                 box, text, lambda m=mode: self.app._set_play_mode(m))
         self.refresh_mode_buttons()
 
-        # 全局模式：开 / 关（V1.12.0；仅列表/随机模式生效，其他模式置灰）
-        # 位置：模式下方、置顶上方（V1.12.1）
+        # 全局模式：关 / 开（V1.12.0；仅列表/随机模式生效，其他模式置灰）
+        # 位置：模式下方、置顶上方（V1.12.1；V1.15.15：开在右边）
         box = self._build_option_row(opt_frame, "全局")
-        for text, val in (("开", True), ("关", False)):
+        for text, val in (("关", False), ("开", True)):
             self.global_btns[val] = self._make_seam_button(
                 box, text, lambda v=val: self.app._set_global_mode(v))
         self.refresh_global_buttons()
 
-        # 置顶：开 / 关
+        # 置顶：关 / 开（V1.15.15：开在右边）
         box = self._build_option_row(opt_frame, "置顶")
-        for text, val in (("开", True), ("关", False)):
+        for text, val in (("关", False), ("开", True)):
             self.topmost_btns[val] = self._make_seam_button(
                 box, text, lambda v=val: self.app._set_topmost(v))
         self.refresh_topmost_buttons()
@@ -726,17 +728,17 @@ class OperationPanel:
                  fg=self.ACCENT_COLOR,
                  font=self.app.button_font, anchor="w").pack(anchor="w")
 
-        # 实验性功能：开 / 关（默认关；开启需警告确认）
+        # 实验性功能：关 / 开（默认关；开启需警告确认；V1.15.15 开在右边）
         box = self._build_option_row(other_frame, "实验性功能")
         self._other_exp_row = box.master
-        for text, val in (("开", True), ("关", False)):
+        for text, val in (("关", False), ("开", True)):
             self.exp_btns[val] = self._make_seam_button(
                 box, text, lambda v=val: self.app._set_experimental(v))
 
         # 歌词自动翻译（仅实验性开时显示）
         box = self._build_option_row(other_frame, "自动翻译")
         self._other_trans_row = box.master
-        for text, val in (("开", True), ("关", False)):
+        for text, val in (("关", False), ("开", True)):
             self.trans_btns[val] = self._make_seam_button(
                 box, text, lambda v=val: self.app._set_auto_translate(v))
 
@@ -782,7 +784,7 @@ class OperationPanel:
         # 自动字幕（听力辅助）：开启需警告（V1.14.3 接入语音转写）
         box = self._build_option_row(other_frame, "自动字幕")
         self._other_subtitle_row = box.master
-        for text, val in (("开", True), ("关", False)):
+        for text, val in (("关", False), ("开", True)):
             self.subtitle_btns[val] = self._make_seam_button(
                 box, text, lambda v=val: self.app._set_auto_subtitle(v))
 
@@ -807,17 +809,17 @@ class OperationPanel:
             font=self.app.info_font, anchor="e")
         self.trans_parallel_val.pack(side="right", padx=(10, 0))
 
-        # 开发者选项：开 / 关（默认关、非持久化；关闭时重置子项）
+        # 开发者选项：关 / 开（默认关、非持久化；关闭时重置子项；V1.15.15 开在右边）
         box = self._build_option_row(other_frame, "开发者选项")
         self._other_dev_row = box.master
-        for text, val in (("开", True), ("关", False)):
+        for text, val in (("关", False), ("开", True)):
             self.dev_btns[val] = self._make_seam_button(
                 box, text, lambda v=val: self.app._set_dev_options(v))
 
-        # IPC 服务（V1.13.4；V1.14.0 移入开发者选项，仅开发者开时显示）
+        # IPC 服务（V1.13.4；V1.14.0 移入开发者选项，仅开发者开时显示；V1.15.15 开在右边）
         box = self._build_option_row(other_frame, "IPC")
         self._other_ipc_row = box.master
-        for text, val in (("开", True), ("关", False)):
+        for text, val in (("关", False), ("开", True)):
             self.ipc_btns[val] = self._make_seam_button(
                 box, text, lambda v=val: self.app._set_ipc_enabled(v))
         self.refresh_ipc_buttons()
@@ -882,6 +884,20 @@ class OperationPanel:
             self.anim_btns[val] = self._make_seam_button(
                 box, text, lambda v=val: self.app._set_anim_mode(v))
         self.refresh_anim_buttons()
+
+        # 按钮皮肤开关（V1.15.15：动画下方；关在左、开在右；关闭后整个皮肤系统停用，
+        # 主题预览界面也不显示皮肤）
+        box = self._build_option_row(frame, "按钮皮肤")
+        self._appearance_skin_row = box.master
+        for text, val in (("关", False), ("开", True)):
+            self.btn_skin_btns[val] = self._make_seam_button(
+                box, text, lambda v=val: self.app._set_btn_skin_enabled(v))
+        self.refresh_btn_skin_buttons()
+
+    def refresh_btn_skin_buttons(self) -> None:
+        """刷新「按钮皮肤」开关按钮高亮（V1.15.15）。"""
+        cur = bool(getattr(self.app, "btn_skin_enabled", True))
+        self._refresh_btn_group(self.btn_skin_btns, cur)
 
     def refresh_anim_buttons(self) -> None:
         """刷新「动画」三键高亮（V1.15.8）。"""

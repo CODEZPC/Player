@@ -147,12 +147,15 @@ class LrcPlayerApp:
         # 标题栏配色（V1.12.13）：等窗口映射后再调 DWM（自实现，不用 pywinstyles）
         self.root.after(0, self._apply_title_bar_style)
         self.root.configure(bg=BG_COLOR)
-        self.root.minsize(self._px(1280), self._px(660))
+        self.root.minsize(self._px(1366), self._px(768))
         self.root.resizable(True, True)
 
         # ---- 按钮皮肤（V1.15.13）：随主题一起生效（重启后）----
         # 主题 key 对应的 json 同目录若有同名 zip → 启用（按钮自动贴边框拼图）
+        # V1.15.15：「外观 → 按钮皮肤」开关（默认开；配置里的值随后由
+        # _apply_config_values → _apply_btn_skin_enabled 应用）
         try:
+            btn_skin.set_enabled(True)
             btn_skin.activate(theme.CURRENT)
         except Exception:
             pass
@@ -244,6 +247,8 @@ class LrcPlayerApp:
         self.theme_name = theme.CURRENT
         # 动画档位（V1.15.8：关闭 / 兼容 / 全开，立即生效，持久化）
         self.anim_mode = utils.ANIM_FULL
+        # 按钮皮肤开关（V1.15.15：立即生效，持久化，默认开）
+        self.btn_skin_enabled = True
         self.auto_subtitle_enabled = False     # 自动字幕（持久化；接口未接入）
         self.dev_options_enabled = False       # 开发者选项（**不持久化**）
         self._trans_gen = 0                    # 自动翻译世代（切歌/关闭即失效）
@@ -678,8 +683,9 @@ class LrcPlayerApp:
         right_col.pack_propagate(False)
         self._build_right_column(right_col)
 
-        # ---- 操作区（固定宽度：倍速 / 音量 / 高级功能；小屏优先缩短，最小 260px）----
-        op_col = tk.Frame(outer, bg=BG_COLOR, width=self._px(340, 260))
+        # ---- 操作区（固定宽度：倍速 / 音量 / 高级功能）----
+        # V1.15.15：默认分辨率 1280→1366 多出的 86px 全给操作栏（340 → 426）
+        op_col = tk.Frame(outer, bg=BG_COLOR, width=self._px(426, 260))
         op_col.grid(row=0, column=2, sticky="nsew", padx=(self._px(12), 0))
         op_col.pack_propagate(False)  # 子控件为 pack，须用 pack_propagate 保持定宽
         self.op_col = op_col   # 编辑器面板右边界参照（不覆盖操作区，V1.8.8）
@@ -1387,21 +1393,23 @@ class LrcPlayerApp:
         info_outer = tk.Frame(parent, bg=BG_COLOR)
         info_outer.grid(row=2, column=0, sticky="ew")
 
-        # 列宽策略：第 0 列（文件名/专辑）弹性伸缩，右边三栏定宽
-        info_outer.columnconfigure(0, weight=1)
-        # 右边三栏的固定列宽（像素，按 ui_scale 缩放）
-        _FIXED_COL_WIDTHS = {1: self._px(120), 2: self._px(100), 3: self._px(160)}
+        # V1.15.15：去掉「文件名」，剩余 6 项排 2 行 × 3 列；三栏等宽（uniform 均分）
+        for _c in range(3):
+            info_outer.columnconfigure(_c, weight=1, uniform="songinfo")
 
         self.song_info_labels: dict[str, tk.StringVar] = {}
         self._song_info_val_widgets: dict[str, tk.Label] = {}
         info_fields = [
-            ("文件名", 0, 0), ("时长", 0, 1), ("格式", 0, 2), ("文件大小", 0, 3),
+            ("时长", 0, 0), ("格式", 0, 1), ("文件大小", 0, 2),
             ("专辑", 1, 0), ("音轨号", 1, 1), ("歌词", 1, 2),
         ]
         for field, row, col in info_fields:
             seg = tk.Frame(info_outer, bg=BG_COLOR)
-            seg.grid(row=row, column=col, sticky="w",
+            # sticky=ew 撑满列宽；grid_propagate(False) + 固定高 → 文本过长也只裁剪不擾列
+            seg.grid(row=row, column=col, sticky="ew",
                      padx=(0 if col == 0 else 12, 0), pady=1)
+            seg.configure(height=self._px(22))
+            seg.grid_propagate(False)
 
             key_lbl = tk.Label(
                 seg, text=f"{field}:", bg=BG_COLOR, fg=ACCENT_COLOR,
@@ -1415,12 +1423,6 @@ class LrcPlayerApp:
             val_lbl.pack(side="left", padx=(2, 0))
             self.song_info_labels[field] = var
             self._song_info_val_widgets[field] = val_lbl
-
-            # 右边三栏固定宽度，超出裁剪
-            if col > 0:
-                w = _FIXED_COL_WIDTHS.get(col, self._px(75))
-                seg.config(width=w, height=self._px(22))
-                seg.pack_propagate(False)
 
             # 悬停显示完整文本
             bind_tooltip(val_lbl, var, self, self.info_font)
@@ -1715,8 +1717,9 @@ class LrcPlayerApp:
         self._align_cover()   # 封面与左栏上部底边对齐（幂等，V1.8.9）
         if not self._first_scan_done:
             self._first_scan_done = True
-            self.root.geometry(f"{self._px(1280)}x{self._px(660)}")
-            self.root.minsize(self._px(1280), self._px(660))
+            # V1.15.15：默认分辨率 1366×768（与 minsize 同步）
+            self.root.geometry(f"{self._px(1366)}x{self._px(768)}")
+            self.root.minsize(self._px(1366), self._px(768))
 
     def _select_folder_by_index(self, index: int) -> None:
         """切换当前选中文件夹：把其缓存结果挂到 audio_items 并刷新右侧列表。"""
@@ -2224,6 +2227,36 @@ class LrcPlayerApp:
         except Exception:
             pass
         if changed:
+            self._schedule_config_save()
+
+    def _apply_btn_skin_enabled(self, on: bool) -> bool:
+        """应用按钮皮肤开关（V1.15.15；不写盘，供启动恢复/重置/切换共用）。
+
+        立即生效（整个皮肤系统）：关闭→ `suspend_tree` 把现有控件还原成未贴图
+        的普通样式；开启→ `resume_tree` 重新贴图（含新创建过的按钮）。
+        返回开关状态是否发生变化。
+        """
+        on = bool(on)
+        prev = bool(getattr(self, "btn_skin_enabled", True))
+        self.btn_skin_enabled = on
+        try:
+            if btn_skin.is_enabled() != on:
+                btn_skin.set_enabled(on)
+                if on:
+                    btn_skin.resume_tree(self.root)
+                else:
+                    btn_skin.suspend_tree(self.root)
+        except Exception:
+            pass
+        try:
+            self.op.refresh_btn_skin_buttons()
+        except Exception:
+            pass
+        return on != prev
+
+    def _set_btn_skin_enabled(self, on: bool) -> None:
+        """按钮皮肤开关（V1.15.15：外观 → 动画下方）：立即生效 + 持久化。"""
+        if self._apply_btn_skin_enabled(on):
             self._schedule_config_save()
 
     def _open_theme_dir(self) -> None:
@@ -3881,7 +3914,6 @@ class LrcPlayerApp:
         path = item.get("path") or ""
 
         info: dict[str, str] = {}
-        info["文件名"] = os.path.basename(path)
 
         # 时长（已缓存直接用，否则显示"计算中"）
         dur = item.get("duration")
@@ -5134,6 +5166,8 @@ class LrcPlayerApp:
             "theme": self.theme_name,
             # 动画档位（V1.15.8：立即生效）
             "anim_mode": self.anim_mode,
+            # 按钮皮肤开关（V1.15.15：立即生效）
+            "btn_skin": bool(getattr(self, "btn_skin_enabled", True)),
         }
 
     def _collect_persist(self) -> dict:
@@ -5326,6 +5360,8 @@ class LrcPlayerApp:
             self.op.refresh_anim_buttons()
         except Exception:
             pass
+        # 按钮皮肤开关（V1.15.15：立即生效；默认开）
+        self._apply_btn_skin_enabled(bool(cfg.get("btn_skin", True)))
         self._sync_other_ui()
 
     def _load_persisted_state(self) -> None:

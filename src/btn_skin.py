@@ -25,6 +25,7 @@
 - 按下无深度：`SkinButton` 的 bindtags 在类标签后插 `SkinButtonNoDepth`，`<Button-1>`/`<Enter>` 把 Tk 切的 sunken 同步复位为 flat（内容不偏移）；
 - **不应用皮肤**：`SkinButton(..., no_skin=True)` —— 重置应用、歌词浮层的 ↓ 关闭按钮、设置里的两个 ↺ 重置按钮、打开页面的 × 关闭按钮、全窗口弹窗的按钮（保持普通样式，仍无按下深度）；
 - **不应用 `btn_shortside_mid`**（V1.15.14）：`compose(..., short_mid=False)` / `attach(..., short_mid=False)` / `SkinButton(..., short_mid=False)`（**默认 False**）—— 当作该部件缺图（左右边中段不画、`btn_shortside` 重复铺满两角之间，缩放按剩余部件重算）；只有主界面「打开…」按钮传 `short_mid=True`（它够高）；全窗口弹窗的整窗背景也用 `short_mid=True`；
+- **全局开关**（V1.15.15）：`set_enabled(on)`（默认开）→ 停用时 `attach` 直接返回 False、`_apply`/`_on_configure` 不动；`suspend_tree(root)` 遍历控件树：已贴皮肤的控件 `image=""` 并按 `st["orig"]`（首贴前记下的 padx/pady/bd/highlightthickness/width/height/compound/relief）还原；`resume_tree(root)` 对 `SkinButton`（非 `no_skin`）重新 attach / 重设状态并发起 `_apply`（「外观 → 按钮皮肤」立即生效用）；
 - 尺寸不能被中段整除（剩余像素）→ **拉伸中段**（`*_mid`）填满，两侧可重复段保持原尺寸；
 - 部件比按钮还大（放不下整幅拼图）→ **先按比例把各部件缩到刚好能放进按钮，再按按钮尺寸满幅拼接**（边框描住按钮四边；旧做法是整幅缩小居中，会在两侧留白 → 不贴合）；
 - **小按钮**（整幅缩放后角高不足 10px，约按钮高 < 26px）→ **只保留四角**（四角按 `min(宽/(2·角宽), 高/(2·角高))` 撑满按钮四角，中间透明；不再挤边条与中段）；
@@ -32,7 +33,8 @@
 
 对外：`activate(key)`（启动时激活）、`attach(widget, zip_path=None, short_mid=False)`（给
 Button/Label 挂自动皮肤；预览可传别的 zip）、`SkinButton`（自动皮肤版 tk.Button，
-可选 `no_skin` / `short_mid`）、`is_active()` / `active_zip()`。
+可选 `no_skin` / `short_mid`）、`is_active()` / `active_zip()`、
+`set_enabled(on)` / `is_enabled()` / `suspend_tree(root)` / `resume_tree(root)`（V1.15.15 开关）。
 """
 
 import os
@@ -57,6 +59,7 @@ _CORNER_ONLY_H = 10
 _NO_DEPTH_TAG = "SkinButtonNoDepth"
 
 _ACTIVE_ZIP: str | None = None       # 启动时激活的皮肤 zip（主题同名 zip）
+_ENABLED: bool = True                # 全局皮肤开关（V1.15.15：外观 → 按钮皮肤，默认开）
 _ASSET_CACHE: dict = {}              # (zip路径, mtime, size) -> _Assets | None
 _SCALED_CACHE: dict = {}             # (id(assets), s) -> (assets, 缩放后的 _Assets)
 _IMAGE_CACHE: dict = {}              # (zip路径, w, h) -> PIL.Image
@@ -124,6 +127,19 @@ def is_active() -> bool:
 
 def active_zip() -> str | None:
     return _ACTIVE_ZIP
+
+
+def set_enabled(on: bool) -> None:
+    """全局启用/停用皮肤（V1.15.15：外观 → 按钮皮肤；默认开）。
+
+    只改标志，不操作已创建的控件（立即刷新用 `suspend_tree`/`resume_tree`）。
+    """
+    global _ENABLED
+    _ENABLED = bool(on)
+
+
+def is_enabled() -> bool:
+    return _ENABLED
 
 
 # ===========================================================================
@@ -460,6 +476,8 @@ def _apply(widget) -> None:
     if st is None:
         return
     st["scheduled"] = False
+    if not _ENABLED:
+        return
     try:
         w = widget.winfo_width()
         h = widget.winfo_height()
@@ -472,6 +490,22 @@ def _apply(widget) -> None:
         return
     try:
         if not st["applied"]:
+            if "orig" not in st:
+                # 记录贴图前的原始选项（V1.15.15：全局关掉皮肤时据此还原）
+                try:
+                    st["orig"] = {
+                        "compound": str(widget.cget("compound")),
+                        "padx": widget.cget("padx"),
+                        "pady": widget.cget("pady"),
+                        "bd": widget.cget("bd"),
+                        "highlightthickness":
+                            widget.cget("highlightthickness"),
+                        "width": widget.cget("width"),
+                        "height": widget.cget("height"),
+                        "relief": str(widget.cget("relief")),
+                    }
+                except tk.TclError:
+                    st["orig"] = None
             # 第一次：去掉内边距/边框；并把**请求尺寸钉在贴图前的原值**
             # （有 image 后 Tk 把 width/height 选项按像素解释 → 请求尺寸=像素值，
             # 与图片无关；必须在同一次 configure 里带上 image，否则先设 width
@@ -501,6 +535,8 @@ def _on_configure(widget, event) -> None:
     st = getattr(widget, "_btn_skin_state", None)
     if st is None:
         return
+    if not _ENABLED:
+        return
     w = int(getattr(event, "width", 0))
     h = int(getattr(event, "height", 0))
     if w <= 1 or h <= 1:
@@ -525,8 +561,10 @@ def attach(widget, zip_path: str | None = None,
     `short_mid`（V1.15.14）：是否应用 `btn_shortside_mid`（左右边中段装饰）；
     默认 False —— 除「打开…」按钮（`short_mid=True`）与全窗口弹窗整窗背景外，
     按钮都不应用该部件（当作缺图，缩放按剩余部件重算）。
-    返回是否已挂上（zip 不存在 → False，不绑定任何东西）。
+    返回是否已挂上（zip 不存在 / 全局开关已关 → False，不绑定任何东西）。
     """
+    if not _ENABLED:
+        return False
     path = _ACTIVE_ZIP if zip_path is None else zip_path
     if not path or not os.path.isfile(path):
         return False
@@ -544,6 +582,71 @@ def attach(widget, zip_path: str | None = None,
         widget._btn_skin_state = None
         return False
     return True
+
+
+def _walk_widgets(root):
+    """深度遍历控件树（先序）。"""
+    stack = [root]
+    while stack:
+        w = stack.pop()
+        yield w
+        try:
+            stack.extend(w.winfo_children())
+        except tk.TclError:
+            continue
+
+
+def suspend(widget) -> None:
+    """去掉单个控件上的皮肤并还原贴图前的选项（V1.15.15）。"""
+    st = getattr(widget, "_btn_skin_state", None)
+    if not st:
+        return
+    st["applied"] = False
+    st["applied_size"] = None
+    st["photo"] = None
+    st["size"] = None
+    st["scheduled"] = False
+    try:
+        widget.configure(image="")
+        orig = st.get("orig")
+        if orig:
+            widget.configure(**orig)
+    except tk.TclError:
+        pass
+
+
+def suspend_tree(root) -> None:
+    """全局关闭皮肤：把 root 子树上已贴皮肤的控件全部还原（V1.15.15）。"""
+    for w in list(_walk_widgets(root)):
+        if getattr(w, "_btn_skin_state", None):
+            suspend(w)
+
+
+def resume_tree(root) -> None:
+    """全局开启皮肤：把 root 子树上应贴皮肤的控件重新贴图（V1.15.15）。"""
+    if not _ENABLED:
+        return
+    for w in list(_walk_widgets(root)):
+        st = getattr(w, "_btn_skin_state", None)
+        is_btn = isinstance(w, SkinButton)
+        if is_btn and getattr(w, "_skin_no_skin", False):
+            continue
+        if st is None:
+            if is_btn:
+                try:
+                    attach(w, short_mid=getattr(w, "_skin_short_mid",
+                                               False))
+                except Exception:
+                    pass
+            continue
+        # 已有状态（曾贴过 / 曾被 suspend）：重置状态后重新贴图
+        st["size"] = None
+        st["applied_size"] = None
+        st["scheduled"] = False
+        try:
+            _apply(w)
+        except Exception:
+            pass
 
 
 def _no_depth_reset(event=None) -> None:
@@ -595,15 +698,18 @@ class SkinButton(tk.Button):
     → 内容不偏移）；悬停/按下仍由 Tk 的 state=active 切换 activebackground。
     `no_skin=True` 的按钮不应用皮肤（保持普通样式，但仍无按下深度）。
     `short_mid=True` 才应用 `btn_shortside_mid`（V1.15.14：仅「打开…」按钮）。
+    V1.15.15：`short_mid` 记在 `_skin_short_mid` 上（关闭后再开启皮肤时
+    `resume_tree` 据此恢复「打开…」的短中段设置）。
     """
 
     def __init__(self, master=None, no_skin: bool = False,
                  short_mid: bool = False, **kwargs):
         super().__init__(master, **kwargs)
+        self._skin_short_mid = bool(short_mid)
         _install_no_depth(self)
         if no_skin:
             self._skin_no_skin = True
-        elif _ACTIVE_ZIP:
+        elif _ACTIVE_ZIP and _ENABLED:
             try:
                 attach(self, short_mid=short_mid)
             except Exception:
