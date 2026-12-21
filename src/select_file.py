@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 import utils
 from utils import slide_in, slide_out
+from btn_skin import SkinButton
 
 if TYPE_CHECKING:                    # 仅类型检查，运行时零开销
     from app import LrcPlayerApp
@@ -467,15 +468,15 @@ class FileSelector:
                 except tk.TclError:
                     pass
 
-        tk.Button(bar, text="上一级", command=go_up,
-                  **btn_flat).pack(side="left")
-        tk.Button(bar, text="使用系统文件选取", command=on_system_pick,
-                  **btn_flat).pack(side="left", padx=(px(8), 0))
-        tk.Button(bar, text="确定", command=on_ok,
-                  **btn_primary).pack(side="right")
-        tk.Button(bar, text="取消", command=lambda: _close(False),
-                  **btn_flat).pack(side="right", padx=(0, px(8)))
-        tk.Button(head, text="×", command=lambda: _close(False),
+        SkinButton(bar, text="上一级", command=go_up,
+                   **btn_flat).pack(side="left")
+        SkinButton(bar, text="使用系统文件选取", command=on_system_pick,
+                   **btn_flat).pack(side="left", padx=(px(8), 0))
+        SkinButton(bar, text="确定", command=on_ok,
+                   **btn_primary).pack(side="right")
+        SkinButton(bar, text="取消", command=lambda: _close(False),
+                   **btn_flat).pack(side="right", padx=(0, px(8)))
+        SkinButton(head, text="×", command=lambda: _close(False),
                   bg=self.BG_COLOR, fg=self.FG_COLOR,
                   activebackground=self.SUBTLE_COLOR,
                   activeforeground=self.DANGER_FG, relief="flat", bd=0,

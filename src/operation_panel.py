@@ -13,6 +13,7 @@ from tkinter import ttk
 
 import theme
 import utils
+from btn_skin import SkinButton
 
 # 「自定义」锚点九宫格按钮文本（3 行 × 3 列，行内/行间无缝）
 LYRIC_ANCHOR_SYMBOLS = {"tl": "↖", "t": "↑", "tr": "↗",
@@ -471,9 +472,11 @@ class OperationPanel:
                  fg=self.ACCENT_COLOR,
                  font=self.app.button_font).pack(side="left")
         # 「重置」：声道平衡/响度增益恢复默认（V1.14.0 改为「↺」，背景透明）
-        self.adv_reset_btn = tk.Button(
+        # 不用皮肤（V1.15.13：设置重置按钮不应用按钮皮肤）
+        self.adv_reset_btn = SkinButton(
             self.adv_cancel_row, text="↺",
             command=self._on_reset_adv_all,
+            no_skin=True,
             bg=self.BG_COLOR, fg=self.FG_COLOR,
             font=self.app.button_font_sm,
             activebackground=self.ACCENT_COLOR,
@@ -599,10 +602,11 @@ class OperationPanel:
         tk.Label(self.lyric_opt_cancel_row, text="歌词选项",
                  bg=self.BG_COLOR, fg=self.ACCENT_COLOR,
                  font=self.app.button_font).pack(side="left")
-        # 「↺」：全部歌词选项恢复默认（V1.14.0 文案与背景调整）
-        self.lyric_reset_btn = tk.Button(
+        # 「↺」：全部歌词选项恢复默认（V1.14.0 文案与背景调整）；不用皮肤
+        self.lyric_reset_btn = SkinButton(
             self.lyric_opt_cancel_row, text="↺",
             command=self._on_reset_lyric_all,
+            no_skin=True,
             bg=self.BG_COLOR, fg=self.FG_COLOR,
             font=self.app.button_font_sm,
             activebackground=self.ACCENT_COLOR,
@@ -610,7 +614,7 @@ class OperationPanel:
             relief="flat", bd=0, highlightthickness=0, padx=6, pady=0)
         self.lyric_reset_btn.pack(side="right")
         # 「编辑歌词」：打开歌词编辑器（叠加在歌曲选择区；位于重置左侧）
-        self.lyric_edit_btn = tk.Button(
+        self.lyric_edit_btn = SkinButton(
             self.lyric_opt_cancel_row, text="编辑歌词",
             command=self.app._open_lyric_editor,
             bg=self.SUBTLE_COLOR, fg=self.FG_COLOR,
@@ -662,7 +666,7 @@ class OperationPanel:
             line = tk.Frame(anchor_box, bg=self.BG_COLOR)
             line.pack(fill="x")            # 行间无缝：不设 pady
             for a in row_anchors:
-                btn = tk.Button(
+                btn = SkinButton(
                     line, text=LYRIC_ANCHOR_SYMBOLS[a],
                     command=lambda x=a: self._on_anchor_click(x),
                     bg=self.SUBTLE_COLOR, fg=self.FG_COLOR,
@@ -824,7 +828,7 @@ class OperationPanel:
         tk.Label(row, text="控制台", bg=self.BG_COLOR, fg=self.FG_COLOR,
                  font=self.app.list_font, anchor="w",
                  width=8).pack(side="left")
-        self.console_btn = tk.Button(
+        self.console_btn = SkinButton(
             row, text="打开控制台",
             command=self.app._toggle_console_with_warning,
             bg=self.SUBTLE_COLOR, fg=self.FG_COLOR,
@@ -858,7 +862,7 @@ class OperationPanel:
         tk.Label(row, text="主题", bg=self.BG_COLOR, fg=self.FG_COLOR,
                  font=self.app.list_font, anchor="w",
                  width=8).pack(side="left")
-        self.theme_btn = tk.Button(
+        self.theme_btn = SkinButton(
             row,
             text=f"{theme.label(getattr(self.app, 'theme_name', theme.CURRENT))}…",
             command=self.app._open_theme_picker,
@@ -1014,9 +1018,10 @@ class OperationPanel:
         """「重置应用」按钮（V1.14.0）：面板最下方、居中、背景与主背景一致。"""
         wrap = tk.Frame(parent, bg=self.BG_COLOR)
         wrap.pack(side="top", fill="x", pady=(0, 16))
-        self.reset_btn = tk.Button(
+        self.reset_btn = SkinButton(
             wrap, text="重置应用",
             command=self.app._toggle_reset,
+            no_skin=True,
             bg=self.BG_COLOR, fg=self.DANGER_FG,
             font=self.app.button_font_sm,
             activebackground=self.DANGER_BG, activeforeground=self.DANGER_FG,
@@ -1037,7 +1042,7 @@ class OperationPanel:
     def _make_seam_button(self, box: tk.Frame, text: str,
                           command) -> tk.Button:
         """创建无缝衔接小按钮（无间距无边框）并 pack 到按钮容器。"""
-        b = tk.Button(
+        b = SkinButton(
             box, text=text, command=command,
             bg=self.SUBTLE_COLOR, fg=self.FG_COLOR,
             font=self.app.button_font_sm,

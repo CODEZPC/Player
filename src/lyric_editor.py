@@ -34,6 +34,7 @@ import unicodedata
 from tkinter import filedialog, ttk
 
 from utils import read_text_file
+from btn_skin import SkinButton
 
 FULLWIDTH_SPACE = "\u3000"
 
@@ -332,17 +333,17 @@ class LyricEditor:
                        activebackground=self.ACCENT_COLOR,
                        activeforeground=self.BG_COLOR,
                        relief="flat", padx=self._px(4), pady=self._px(2))
-        self.jump_btn = tk.Button(a_col, text="跳转",
-                                  command=self.jump_to_line, **btn_cfg)
+        self.jump_btn = SkinButton(a_col, text="跳转",
+                                   command=self.jump_to_line, **btn_cfg)
         self.jump_btn.pack(fill="x", pady=(self._px(8), 1))
         # 点击后把焦点还给歌词列表（便于继续键盘操作，避免空格双触发）
         self.jump_btn.bind("<ButtonRelease-1>",
                            lambda e: self.listbox.focus_set(), add="+")
         # 「手动转换」按钮（V1.11.0）：逐字判定 ≥50% 且 <100% 时显示，
         # 点击把非逐字（孤立）行展开，整表统一为逐字
-        self.convert_btn = tk.Button(a_col, text="手动转换",
-                                     command=self.convert_to_verbatim,
-                                     **btn_cfg)
+        self.convert_btn = SkinButton(a_col, text="手动转换",
+                                      command=self.convert_to_verbatim,
+                                      **btn_cfg)
         self.convert_btn.bind("<ButtonRelease-1>",
                               lambda e: self.listbox.focus_set(), add="+")
 
@@ -391,7 +392,7 @@ class LyricEditor:
         )
         for i, (text, cmd) in enumerate(ops):
             row, col = divmod(i, 7)
-            b = tk.Button(
+            b = SkinButton(
                 btn_grid, text=text, command=cmd,
                 bg=self.SUBTLE_COLOR, fg=self.FG_COLOR,
                 font=self.app.button_font_sm,

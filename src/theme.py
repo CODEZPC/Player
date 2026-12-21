@@ -178,6 +178,14 @@ def path_of(key: object) -> str:
     return os.path.join(theme_dir(), *parts) + ".json"
 
 
+def skin_path(key: object) -> str:
+    """主题 key → 同名按钮皮肤 zip 路径（V1.15.13：与 json 同目录同名）。
+
+    例：`skin_path("Genshin/durin")` → `<theme_dir>/Genshin/durin.zip`。
+    """
+    return os.path.splitext(path_of(key))[0] + ".zip"
+
+
 def folders() -> list[str]:
     """所有子文件夹（相对 theme 目录的路径，"V1.15.10）：含空文件夹。"""
     return list(FOLDERS)

@@ -39,9 +39,11 @@ import tkinter as tk
 from tkinter import colorchooser, ttk
 from typing import TYPE_CHECKING
 
+import btn_skin
 import theme
 import utils
 from select_file import FileSelector
+from btn_skin import SkinButton
 from utils import slide_in, slide_out
 
 # 主题编辑项的中文名（V1.15.11，顺序同 theme.FIELDS）
@@ -315,14 +317,17 @@ class ThemePicker:
 
             row = tk.Frame(box, bg=pal["bg"])
             row.pack(fill="x", pady=(px(6), 0))
+            skin_labels: list = []        # 预览示例按钮（V1.15.13 贴按钮皮肤）
             tk.Label(row, text="歌词 / 正文文字", bg=pal["bg"], fg=pal["fg"],
                      font=app.title_font, anchor="w").pack(side="left")
-            tk.Label(row, text="按钮", bg=pal["accent"], fg=pal["bg"],
-                     font=app.button_font_sm, padx=px(10),
-                     pady=px(2)).pack(side="right")
-            tk.Label(row, text="重置", bg=pal["accent_dark"], fg=pal["fg"],
-                     font=app.button_font_sm, padx=px(10),
-                     pady=px(2)).pack(side="right", padx=(0, px(6)))
+            _lbl = tk.Label(row, text="按钮", bg=pal["accent"], fg=pal["bg"],
+                            font=app.button_font_sm, padx=px(10), pady=px(2))
+            _lbl.pack(side="right")
+            skin_labels.append(_lbl)
+            _lbl = tk.Label(row, text="重置", bg=pal["accent_dark"], fg=pal["fg"],
+                            font=app.button_font_sm, padx=px(10), pady=px(2))
+            _lbl.pack(side="right", padx=(0, px(6)))
+            skin_labels.append(_lbl)
 
             tk.Label(box, text="翻译 / 次要文字", bg=pal["bg"],
                      fg=pal["translation"], font=app.info_font,
@@ -336,17 +341,30 @@ class ThemePicker:
 
             brow = tk.Frame(box, bg=pal["bg"])
             brow.pack(fill="x", pady=(px(8), 0))
-            tk.Label(brow, text="置灰按钮", bg=pal["subtle"], fg=pal["disabled_fg"],
-                     font=app.button_font_sm, padx=px(10),
-                     pady=px(2)).pack(side="left")
-            tk.Label(brow, text="成功", bg=pal["success_bg"], fg=pal["success_fg"],
-                     font=app.button_font_sm, padx=px(10),
-                     pady=px(2)).pack(side="left", padx=(px(6), 0))
-            tk.Label(brow, text="危险", bg=pal["danger_bg"], fg=pal["danger_fg"],
-                     font=app.button_font_sm, padx=px(10),
-                     pady=px(2)).pack(side="left", padx=(px(6), 0))
+            _lbl = tk.Label(brow, text="置灰按钮", bg=pal["subtle"],
+                            fg=pal["disabled_fg"], font=app.button_font_sm,
+                            padx=px(10), pady=px(2))
+            _lbl.pack(side="left")
+            skin_labels.append(_lbl)
+            _lbl = tk.Label(brow, text="成功", bg=pal["success_bg"],
+                            fg=pal["success_fg"], font=app.button_font_sm,
+                            padx=px(10), pady=px(2))
+            _lbl.pack(side="left", padx=(px(6), 0))
+            skin_labels.append(_lbl)
+            _lbl = tk.Label(brow, text="危险", bg=pal["danger_bg"],
+                            fg=pal["danger_fg"], font=app.button_font_sm,
+                            padx=px(10), pady=px(2))
+            _lbl.pack(side="left", padx=(px(6), 0))
+            skin_labels.append(_lbl)
             tk.Label(brow, text="底部信息", bg=pal["bg"], fg=pal["footer_fg"],
                      font=app.button_font_sm).pack(side="right")
+            # 预览示例按钮贴该主题的按钮皮肤（V1.15.13：同名 zip 存在时）
+            _skin_zip = theme.skin_path(key)
+            for _lbl in skin_labels:
+                try:
+                    btn_skin.attach(_lbl, _skin_zip)
+                except Exception:
+                    pass
 
             tk.Label(box, text="弹窗配色", bg=pal["bg"], fg=pal["fg"],
                      font=app.button_font_sm, anchor="w").pack(fill="x",
@@ -595,10 +613,10 @@ class ThemePicker:
                 close2()
                 return "break"
 
-            tk.Button(btns, text="确定", command=submit,
-                      **btn_primary).pack(side="right")
-            tk.Button(btns, text="取消", command=close2,
-                      **btn_flat).pack(side="right", padx=(0, px(8)))
+            SkinButton(btns, text="确定", command=submit,
+                       **btn_primary).pack(side="right")
+            SkinButton(btns, text="取消", command=close2,
+                       **btn_flat).pack(side="right", padx=(0, px(8)))
             name_entry.bind("<Return>", submit)
             key_entry.bind("<Return>", submit)
             esc2 = root.bind("<Escape>", lambda e: close2(), add="+")
@@ -641,6 +659,14 @@ class ThemePicker:
                     json.dump(data, fh, ensure_ascii=False, indent=2)
                 if new_key != old_key and os.path.exists(old_path):
                     os.remove(old_path)
+                if new_key != old_key:
+                    # 按钮皮肤 zip 跟随改名（V1.15.13：与 json 同目录同名）
+                    old_zip = theme.skin_path(old_key)
+                    if os.path.exists(old_zip):
+                        try:
+                            os.replace(old_zip, theme.skin_path(new_key))
+                        except OSError:
+                            pass
             except Exception as exc:
                 self._show("重命名主题", f"写入失败：\n{new_path}\n{exc}",
                            kind="error")
@@ -663,10 +689,12 @@ class ThemePicker:
                 return
             label = theme.label(key)
             path = theme.path_of(key)
+            zip_path = theme.skin_path(key)
+            extra = f"\n{zip_path}" if os.path.exists(zip_path) else ""
             ans = self._show(
                 "删除主题",
                 f"确定要删除主题「{label}」吗？\n\n"
-                f"将删除文件：\n{path}\n\n此操作不可撤销！",
+                f"将删除文件：\n{path}{extra}\n\n此操作不可撤销！",
                 kind="error",
                 buttons=(("删除", "delete"), ("取消", "cancel")))
             if ans != "delete":
@@ -676,6 +704,12 @@ class ThemePicker:
             except Exception as exc:
                 self._show("删除主题", f"删除失败：\n{path}\n{exc}", kind="error")
                 return
+            # 同名按钮皮肤 zip 一并删除（V1.15.13）
+            try:
+                if os.path.exists(zip_path):
+                    os.remove(zip_path)
+            except OSError:
+                pass
             theme.scan()
             if getattr(app, "theme_name", None) == key:
                 app.theme_name = theme.DEFAULT_THEME
@@ -796,16 +830,16 @@ class ThemePicker:
                 self._show("导入主题", "\n".join(problems), kind=kind)
 
         # ---------- 按钮 ----------
-        edit_btn = tk.Button(act, text="编辑", command=lambda: on_edit(),
-                             **btn_flat)
+        edit_btn = SkinButton(act, text="编辑", command=lambda: on_edit(),
+                              **btn_flat)
         edit_btn.pack(side="left")
-        rename_btn = tk.Button(act, text="重命名", command=lambda: on_rename(),
-                               **btn_flat)
+        rename_btn = SkinButton(act, text="重命名", command=lambda: on_rename(),
+                                **btn_flat)
         rename_btn.pack(side="left", padx=(px(8), 0))
-        tk.Button(act, text="打开文件夹", command=app._open_theme_dir,
-                  **btn_flat).pack(side="left", padx=(px(8), 0))
-        del_btn = tk.Button(act, text="删除", command=lambda: on_delete(),
-                            **btn_danger)
+        SkinButton(act, text="打开文件夹", command=app._open_theme_dir,
+                   **btn_flat).pack(side="left", padx=(px(8), 0))
+        del_btn = SkinButton(act, text="删除", command=lambda: on_delete(),
+                             **btn_danger)
         del_btn.pack(side="left", padx=(px(8), 0))
 
         # 底部三按钮：导入 / 全部展开 / 全部折叠（等宽，V1.15.10）
@@ -817,16 +851,16 @@ class ThemePicker:
         # width=9 让三个按钮的请求宽一致（CJK 一字算 2 unit），配合 uniform 等分；
         # 三按钮 padx 必须相同，否则「列宽相等但控件宽不等」（V1.15.10 实测）
         _btn_pad = px(3)
-        tk.Button(left_btns, text="导入", command=do_import, width=9,
-                  **btn_flat).grid(row=0, column=0, sticky="ew",
-                                   padx=_btn_pad)
-        tk.Button(left_btns, text="全部展开",
-                  command=lambda: _set_all_open(True), width=9,
-                  **btn_flat).grid(row=0, column=1, sticky="ew",
-                                   padx=_btn_pad)
-        tk.Button(left_btns, text="全部折叠",
-                  command=lambda: _set_all_open(False), width=9,
-                  **btn_flat).grid(row=0, column=2, sticky="ew",
+        SkinButton(left_btns, text="导入", command=do_import, width=9,
+                   **btn_flat).grid(row=0, column=0, sticky="ew",
+                                    padx=_btn_pad)
+        SkinButton(left_btns, text="全部展开",
+                   command=lambda: _set_all_open(True), width=9,
+                   **btn_flat).grid(row=0, column=1, sticky="ew",
+                                    padx=_btn_pad)
+        SkinButton(left_btns, text="全部折叠",
+                   command=lambda: _set_all_open(False), width=9,
+                   **btn_flat).grid(row=0, column=2, sticky="ew",
                                    padx=_btn_pad)
 
         tk.Label(bar, textvariable=msg_var, bg=self.BG_COLOR, fg=self.TIP_FG,
@@ -860,10 +894,10 @@ class ThemePicker:
                 return
             do_delete(key)
 
-        ok_btn = tk.Button(bar, text="确定", command=on_ok, **btn_primary)
+        ok_btn = SkinButton(bar, text="确定", command=on_ok, **btn_primary)
         ok_btn.pack(side="right")
-        cancel_btn = tk.Button(bar, text="取消", command=lambda: _close(False),
-                               **btn_flat)
+        cancel_btn = SkinButton(bar, text="取消", command=lambda: _close(False),
+                                **btn_flat)
         cancel_btn.pack(side="right", padx=(0, px(8)))
 
         # ---------- 编辑模式（V1.15.11） ----------
@@ -907,12 +941,12 @@ class ThemePicker:
                 for _c in (0, 1):
                     f.grid_columnconfigure(_c, weight=1,
                                            uniform="theme-edit-btn")
-                tk.Button(f, text="保存", command=on_edit_save, width=9,
-                          **btn_primary).grid(row=0, column=0, sticky="ew",
-                                              padx=px(3))
-                tk.Button(f, text="取消", command=on_edit_cancel, width=9,
-                          **btn_flat).grid(row=0, column=1, sticky="ew",
-                                           padx=px(3))
+                SkinButton(f, text="保存", command=on_edit_save, width=9,
+                           **btn_primary).grid(row=0, column=0, sticky="ew",
+                                               padx=px(3))
+                SkinButton(f, text="取消", command=on_edit_cancel, width=9,
+                           **btn_flat).grid(row=0, column=1, sticky="ew",
+                                            padx=px(3))
                 edit["btns"] = f
             return edit["btns"]
 
@@ -1069,10 +1103,10 @@ class ThemePicker:
                 close3()
                 return "break"
 
-            tk.Button(btns, text="确定", command=submit,
-                      **btn_primary).pack(side="right")
-            tk.Button(btns, text="取消", command=close3,
-                      **btn_flat).pack(side="right", padx=(0, px(8)))
+            SkinButton(btns, text="确定", command=submit,
+                       **btn_primary).pack(side="right")
+            SkinButton(btns, text="取消", command=close3,
+                       **btn_flat).pack(side="right", padx=(0, px(8)))
             if not multiline:
                 widget.bind("<Return>", submit)
             esc3 = root.bind("<Escape>", lambda e: close3(), add="+")

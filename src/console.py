@@ -18,6 +18,7 @@ import tkinter as tk
 from tkinter import font as tkfont
 
 from utils import format_time
+from btn_skin import SkinButton
 
 
 def _parse_bool(s: str):
@@ -122,7 +123,7 @@ class PlayerConsole:
             highlightbackground=SUBTLE_COLOR, highlightcolor=ACCENT_COLOR)
         self.entry.pack(side="left", fill="x", expand=True)
 
-        self.send_btn = tk.Button(
+        self.send_btn = SkinButton(
             in_frame, text="发送 ↵", command=self._send,
             bg=SUBTLE_COLOR, fg=FG_COLOR, font=font_sm,
             activebackground=ACCENT_COLOR, activeforeground=BG_COLOR,

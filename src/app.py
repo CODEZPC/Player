@@ -9,6 +9,7 @@ from bisect import bisect_right
 import tkinter as tk
 from tkinter import ttk, filedialog, font as tkfont
 
+import btn_skin
 import config_store
 import theme
 import tran
@@ -36,6 +37,7 @@ from console import PlayerConsole
 from lyric_editor import LyricEditor
 from select_file import FileSelector
 from theme_picker import ThemePicker
+from btn_skin import SkinButton
 
 
 # ===========================================================================
@@ -147,6 +149,13 @@ class LrcPlayerApp:
         self.root.configure(bg=BG_COLOR)
         self.root.minsize(self._px(1280), self._px(660))
         self.root.resizable(True, True)
+
+        # ---- 按钮皮肤（V1.15.13）：随主题一起生效（重启后）----
+        # 主题 key 对应的 json 同目录若有同名 zip → 启用（按钮自动贴边框拼图）
+        try:
+            btn_skin.activate(theme.CURRENT)
+        except Exception:
+            pass
 
         # ---- 音频引擎 ----
         self.engine = AudioEngine()
@@ -995,7 +1004,7 @@ class LrcPlayerApp:
             self._btn_container.grid_columnconfigure(col, weight=0)
 
         # ---- 「打开…」：占 2 行高，宽度与其他按钮一致（V1.15.1 确认不加宽） ----
-        self.open_btn = tk.Button(
+        self.open_btn = SkinButton(
             self._btn_container, text="打开…", command=self._open_any,
             **btn_cfg)
         self.open_btn.grid(row=0, column=0, rowspan=2, sticky="nsew",
@@ -1008,8 +1017,8 @@ class LrcPlayerApp:
             ("next_btn", "下一曲", self._next_track),
         )
         for col, (attr, text, cmd) in enumerate(first_row, start=1):
-            btn = tk.Button(self._btn_container, text=text, command=cmd,
-                            **btn_cfg)
+            btn = SkinButton(self._btn_container, text=text, command=cmd,
+                             **btn_cfg)
             btn.grid(row=0, column=col, sticky="ew",
                      padx=(0 if col == 1 else gap, 0), pady=(0, gap // 2))
             setattr(self, attr, btn)
@@ -1021,8 +1030,8 @@ class LrcPlayerApp:
             ("forward_10s_btn", "前进10s", self._seek_forward_10s),
         )
         for col, (attr, text, cmd) in enumerate(second_row, start=1):
-            btn = tk.Button(self._btn_container, text=text, command=cmd,
-                            **btn_cfg)
+            btn = SkinButton(self._btn_container, text=text, command=cmd,
+                             **btn_cfg)
             btn.grid(row=1, column=col, sticky="ew",
                      padx=(0 if col == 1 else gap, 0), pady=(gap // 2, 0))
             setattr(self, attr, btn)
@@ -1355,7 +1364,7 @@ class LrcPlayerApp:
         self._song_inner = list_inner
         self.song_list.bind("<Motion>", self._on_song_motion)
         self.song_list.bind("<Leave>", self._on_song_leave)
-        self._song_del_btn = tk.Button(
+        self._song_del_btn = SkinButton(
             list_inner, text="×", command=self._remove_hover_song,
             bg=SUBTLE_COLOR, fg=DANGER_FG,
             activebackground=DANGER_BG, activeforeground=DANGER_FG,
@@ -1429,7 +1438,7 @@ class LrcPlayerApp:
 
         # 「重载」按钮（V1.12.15）：重新扫描全部文件夹，应对文件新增/删除；
         # 先 pack 在底部，列表区域自然缩短一点高度
-        self.folder_reload_btn = tk.Button(
+        self.folder_reload_btn = SkinButton(
             parent, text="重载", command=self._reload_all_folders,
             bg=SUBTLE_COLOR, fg=FG_COLOR,
             activebackground=ACCENT_COLOR, activeforeground=BG_COLOR,
@@ -1458,7 +1467,7 @@ class LrcPlayerApp:
         self.folder_list.bind("<Leave>", self._on_folder_leave)
 
         # 悬浮「×」删除按钮：作为 parent 子控件，按 Listbox 行坐标 place
-        self._folder_del_btn = tk.Button(
+        self._folder_del_btn = SkinButton(
             parent, text="×", command=self._remove_hover_folder,
             bg=SUBTLE_COLOR, fg=DANGER_FG,
             activebackground=DANGER_BG, activeforeground=DANGER_FG,
@@ -2024,7 +2033,7 @@ class LrcPlayerApp:
         btn_frame = tk.Frame(parent, bg=BG_COLOR)
         btn_frame.pack(side="bottom", fill="x")
 
-        self._btn_a = tk.Button(
+        self._btn_a = SkinButton(
             btn_frame, text="播放此首", command=self._play_viewed_song, **btn_cfg)
         self._btn_a.pack(fill="x", pady=1)
 
@@ -2033,12 +2042,12 @@ class LrcPlayerApp:
         row.columnconfigure(0, weight=1)
         row.columnconfigure(1, weight=1)
 
-        self._btn_b = tk.Button(
+        self._btn_b = SkinButton(
             row, text="添加到插播", command=self._interlude_add,
             width=7, **btn_cfg)
         self._btn_b.grid(row=0, column=0, sticky="ew", padx=(0, 2), pady=1)
 
-        self._btn_c = tk.Button(
+        self._btn_c = SkinButton(
             row, text="清除插播", command=self._il_clear_confirm,
             width=7, **btn_cfg)
         self._btn_c.grid(row=0, column=1, sticky="ew", padx=(2, 0), pady=1)
@@ -4519,15 +4528,15 @@ class LrcPlayerApp:
             cmd = (lambda v=value: _on_primary(v)) if (is_primary and confirm_twice) \
                 else (lambda v=value: _close(v))
             if is_primary:
-                btn = tk.Button(row, text=text, command=cmd,
-                                bg=accent, fg=BG_COLOR, font=self.button_font,
+                btn = SkinButton(row, text=text, command=cmd,
+                                 bg=accent, fg=BG_COLOR, font=self.button_font,
                                 activebackground=BG_COLOR, activeforeground=accent,
                                 relief="flat", padx=18, pady=5)
                 shell["primary"] = btn
             else:
-                btn = tk.Button(row, text=text, command=cmd,
-                                bg=BG_COLOR, fg=FG_COLOR, font=self.button_font,
-                                activebackground=accent, activeforeground=BG_COLOR,
+                btn = SkinButton(row, text=text, command=cmd,
+                                 bg=BG_COLOR, fg=FG_COLOR, font=self.button_font,
+                                 activebackground=accent, activeforeground=BG_COLOR,
                                 relief="flat", padx=18, pady=5)
             btn.pack(side="left", padx=8)
 
@@ -5636,9 +5645,10 @@ class LrcPlayerApp:
         overlay.lift()
         self._lyric_overlay = overlay
 
-        # 左上角返回按钮（小正方形、与背景同色、FLAT）
-        close_btn = tk.Button(
+        # 左上角返回按钮（小正方形、与背景同色、FLAT）；不用皮肤（V1.15.13）
+        close_btn = SkinButton(
             overlay, text="↓", command=self._close_lyric_overlay,
+            no_skin=True,
             bg=BG_COLOR, fg=FG_COLOR, font=self.button_font_sm,
             activebackground=BG_COLOR, activeforeground=ACCENT_COLOR,
             relief="flat", bd=0, highlightthickness=0, padx=6, pady=3)
