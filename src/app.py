@@ -678,14 +678,17 @@ class LrcPlayerApp:
 
         # ---- 右栏（固定宽度；子控件为 pack，须用 pack_propagate 保持定宽）----
         # V1.11.1：220 → 240，保证正方形封面（高度≈231）左右不被裁切
-        right_col = tk.Frame(outer, bg=BG_COLOR, width=self._px(240))
+        # V1.15.16：240 → 270（DPI 感知后封面边长=左栏上部高度=270，240 会把
+        #           270×270 的封面左右各裁 15px → 右栏加宽 30px，空间从操作栏让出）
+        right_col = tk.Frame(outer, bg=BG_COLOR, width=self._px(270))
         right_col.grid(row=0, column=1, sticky="nsew", padx=(self._px(12), 0))
         right_col.pack_propagate(False)
         self._build_right_column(right_col)
 
         # ---- 操作区（固定宽度：倍速 / 音量 / 高级功能）----
         # V1.15.15：默认分辨率 1280→1366 多出的 86px 全给操作栏（340 → 426）
-        op_col = tk.Frame(outer, bg=BG_COLOR, width=self._px(426, 260))
+        # V1.15.16：426 → 396（让 30px 给右栏；内容最大需求 355，仍富余 41px）
+        op_col = tk.Frame(outer, bg=BG_COLOR, width=self._px(396, 260))
         op_col.grid(row=0, column=2, sticky="nsew", padx=(self._px(12), 0))
         op_col.pack_propagate(False)  # 子控件为 pack，须用 pack_propagate 保持定宽
         self.op_col = op_col   # 编辑器面板右边界参照（不覆盖操作区，V1.8.8）
@@ -2080,8 +2083,9 @@ class LrcPlayerApp:
                                 lambda e: self._on_interlude_select())
 
         # ---- 专辑封面（高度动态：与左栏上部底边对齐，V1.8.9；小屏缩放）----
+        # V1.15.16：宽度 240 → 270（与右栏同宽，正方形封面不再被裁）
         cover_frame = tk.Frame(parent, bg=BG_COLOR,
-                               height=self._cover_size, width=self._px(240))
+                               height=self._cover_size, width=self._px(270))
         cover_frame.pack(side="bottom", fill="x", pady=(0, 8))
         cover_frame.pack_propagate(False)
         self.cover_frame = cover_frame   # 编辑器面板顶边界参照（其底边，V1.8.8）
@@ -3140,7 +3144,16 @@ class LrcPlayerApp:
                      + self._px(4) + self._px(6))
         except (AttributeError, tk.TclError):
             return
-        if y <= 0 or y == self._cover_size:
+        if y <= 0:
+            return
+        # V1.15.16：封面为正方形，边长不能超过中间栏实际宽度（极端字体/缩放下防裁切）
+        try:
+            mid_w = self.cover_frame.winfo_width()
+        except (AttributeError, tk.TclError):
+            mid_w = 0
+        if mid_w > 1 and y > mid_w:
+            y = mid_w
+        if y == self._cover_size:
             return
         self._cover_size = y
         try:

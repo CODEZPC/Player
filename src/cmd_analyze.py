@@ -62,20 +62,18 @@ def _preheat_heavy_modules(app: LrcPlayerApp) -> None:
 
 
 def run_app(root: tk.Tk, initial_file: str | None = None,
-            splash: tk.Toplevel | None = None,
             ipc_server: socket.socket | None = None) -> None:
     """应用启动入口。
 
     root 由调用方（main.py）创建并已隐藏（withdraw）；
-    splash 为启动画面（Toplevel，可空）；
     ipc_server 为 main.py 最早期绑定的 IPC 服务端 socket（V1.8.7；可空，
     空时兜底重绑）。单实例互斥已在窗口创建前完成，这里只负责接管 accept。
+    V1.15.17：`splash` 参数已移除（启动画面不再显示；`splash.py` 文件保留）。
     """
     # 1. 构建主应用
     app = LrcPlayerApp(root, initial_file=initial_file)
 
-    # 2. 关闭启动画面，显示主窗口
-    _close_splash(splash)
+    # 2. 显示主窗口
     root.deiconify()
     root.lift()
 
@@ -90,20 +88,3 @@ def run_app(root: tk.Tk, initial_file: str | None = None,
 
     root.protocol("WM_DELETE_WINDOW", app.on_close)
     root.mainloop()
-
-
-def _close_splash(splash: tk.Toplevel | None) -> None:
-    """关闭启动画面（幂等，容错已销毁的 Tcl 对象）。
-
-    优先调用 SplashWindow.close()（会先停动画再销毁）；
-    对不含 close 方法的通用 Toplevel 直接 destroy。
-    """
-    if splash is None:
-        return
-    if hasattr(splash, "close"):
-        splash.close()
-    else:
-        try:
-            splash.destroy()
-        except tk.TclError:
-            pass
